@@ -1,0 +1,44 @@
+<mxfile host="app.diagrams.net" modified="2026-12-08T16:40:00.000Z" agent="Enterprise-HR-DW" version="24.0.0" type="device">
+  <diagram id="oltp-erd" name="OLTP 3NF ERD">
+    <mxGraphModel dx="1420" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="900">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="dept" value="Departments&#xa;----------------&#xa;PK department_id&#xa;UQ department_code&#xa;UQ department_name&#xa;cost_center&#xa;location" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="60" y="80" width="210" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="roles" value="JobRoles&#xa;----------------&#xa;PK role_id&#xa;UQ role_name&#xa;FK department_id&#xa;min_salary, max_salary" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="60" y="280" width="210" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="status" value="EmployeeStatus&#xa;----------------&#xa;PK status_id&#xa;UQ status_name&#xa;is_active_flag" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="60" y="470" width="210" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="emp" value="Employees&#xa;----------------&#xa;PK employee_id (VARCHAR)&#xa;first_name, last_name, email (UQ)&#xa;FK department_id&#xa;FK role_id&#xa;FK status_id&#xa;job_level, salary, hire_date&#xa;termination_date, attrition" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="380" y="220" width="240" height="190" as="geometry"/>
+        </mxCell>
+        <mxCell id="proj" value="Projects&#xa;----------------&#xa;PK project_id&#xa;UQ project_code&#xa;project_name&#xa;FK department_id&#xa;project_category, status&#xa;start_date, end_date, budget" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="740" y="60" width="230" height="160" as="geometry"/>
+        </mxCell>
+        <mxCell id="assign" value="EmployeeAssignments (M:N)&#xa;----------------&#xa;PK assignment_id&#xa;FK employee_id&#xa;FK project_id&#xa;allocation_pct (1..100)&#xa;start_date, end_date, is_active" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="740" y="270" width="230" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="ahist" value="AssignmentHistory&#xa;----------------&#xa;PK history_id&#xa;FK assignment_id&#xa;previous_allocation_pct&#xa;new_allocation_pct, changed_at" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="270" width="220" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="rev" value="PerformanceReviews&#xa;----------------&#xa;PK review_id&#xa;FK employee_id&#xa;FK project_id&#xa;review_date, review_period&#xa;performance_score, rating&#xa;productivity_index" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="740" y="470" width="230" height="160" as="geometry"/>
+        </mxCell>
+        <mxCell id="r1" value="1:N" edge="1" source="dept" target="roles" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r2" value="1:N" edge="1" source="dept" target="emp" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r3" value="1:N" edge="1" source="roles" target="emp" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r4" value="1:N" edge="1" source="status" target="emp" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r5" value="1:N" edge="1" source="dept" target="proj" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r6" value="1:N" edge="1" source="emp" target="assign" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r7" value="1:N" edge="1" source="proj" target="assign" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r8" value="1:N" edge="1" source="assign" target="ahist" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r9" value="1:N" edge="1" source="emp" target="rev" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="r10" value="1:N" edge="1" source="proj" target="rev" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

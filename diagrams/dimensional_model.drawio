@@ -1,0 +1,29 @@
+<mxfile host="app.diagrams.net" modified="2026-12-08T16:40:00.000Z" agent="Enterprise-HR-DW" version="24.0.0" type="device">
+  <diagram id="star-schema" name="OLAP Star Schema">
+    <mxGraphModel dx="1420" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="850">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="fact" value="Fact_PerformanceReviews&#xa;(Grain: 1 row / employee review / project / period)&#xa;------------------------------------------&#xa;PK review_fact_key (Surrogate)&#xa;UQ business_review_key&#xa;FK employee_key -&gt; Dim_Employee&#xa;FK project_key -&gt; Dim_Project&#xa;FK department_key -&gt; Dim_Department&#xa;FK review_date_key -&gt; Dim_Date&#xa;performance_score, rating&#xa;productivity_index, review_count" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="500" y="280" width="320" height="210" as="geometry"/>
+        </mxCell>
+        <mxCell id="dim_emp" value="Dim_Employee (SCD Type 2)&#xa;--------------------------------&#xa;PK employee_key (Surrogate)&#xa;BK employee_id&#xa;employee_name, email, gender, age&#xa;department, job_role, job_level, salary&#xa;status, attrition&#xa;effective_start_date, effective_end_date&#xa;is_current, change_reason, record_hash" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="80" y="260" width="270" height="190" as="geometry"/>
+        </mxCell>
+        <mxCell id="dim_proj" value="Dim_Project&#xa;--------------------------------&#xa;PK project_key (Surrogate)&#xa;BK project_id, project_code&#xa;project_name, department_name&#xa;project_category, status&#xa;start_date, end_date, budget" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="520" y="40" width="280" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="dim_dept" value="Dim_Department&#xa;--------------------------------&#xa;PK department_key (Surrogate)&#xa;BK department_id, department_code&#xa;department_name, cost_center&#xa;location" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="960" y="280" width="260" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="dim_date" value="Dim_Date&#xa;--------------------------------&#xa;PK date_key (YYYYMMDD)&#xa;full_date, day, month, month_name&#xa;quarter, year, weekday, weekend_flag" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="520" y="570" width="280" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="s1" value="1:N" edge="1" source="dim_emp" target="fact" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="s2" value="1:N" edge="1" source="dim_proj" target="fact" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="s3" value="1:N" edge="1" source="dim_dept" target="fact" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="s4" value="1:N" edge="1" source="dim_date" target="fact" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,30 @@
+<mxfile host="app.diagrams.net" modified="2026-12-08T16:40:00.000Z" agent="Enterprise-HR-DW" version="24.0.0" type="device">
+  <diagram id="etl-flow" name="ETL Pipeline Flow">
+    <mxGraphModel dx="1420" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="750">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="ext" value="1. EXTRACT&#xa;Staging CSVs &amp; OLTP Tables" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="60" y="220" width="200" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="trn" value="2. TRANSFORM (DataCleaner)&#xa;- Normalize Dept/Role&#xa;- Deduplicate &amp; Validate IDs&#xa;- Parse Dates &amp; Generate date_key" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="320" y="210" width="240" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="dim" value="3. LOAD DIMENSIONS&#xa;(DimensionLoader)&#xa;- Dim_Date, Dim_Department, Dim_Project&#xa;- Dim_Employee SCD Type 2 (Hash Diff)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="620" y="210" width="260" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="fct" value="4. LOAD FACTS (FactLoader)&#xa;- Point-in-Time Surrogate Key Lookup&#xa;- Idempotent business_review_key&#xa;- Batch Insert Fact_PerformanceReviews" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="940" y="210" width="260" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="log" value="5. AUDIT LOGGING&#xa;etl_batch_log (inserted, updated, skipped, rejected)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="620" y="380" width="580" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="f1" edge="1" source="ext" target="trn" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f2" edge="1" source="trn" target="dim" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f3" edge="1" source="dim" target="fct" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f4" edge="1" source="dim" target="log" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f5" edge="1" source="fct" target="log" parent="1" style="edgeStyle=orthogonalEdgeStyle;html=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

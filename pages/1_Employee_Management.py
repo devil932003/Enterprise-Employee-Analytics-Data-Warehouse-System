@@ -1,0 +1,152 @@
+"""Page 1: Employee Management (OLTP CRUD + SCD Type 2 History Tracking)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pandas as pd
+import streamlit as st
+
+from src.database.db_manager import DatabaseConnection
+from src.entities.employee import Employee
+from src.managers.employee_manager import EmployeeManager
+
+st.set_page_config(page_title="Employee Management", page_icon="👥", layout="wide")
+st.title("Employee Management & SCD Type 2 History")
+
+
+def get_manager() -> EmployeeManager:
+    return EmployeeManager(DatabaseConnection())
+
+
+mgr = get_manager()
+
+tab_dir, tab_add, tab_upd, tab_hist = st.tabs(
+    ["Employee Directory", "Onboard Employee", "Update / Transfer / Salary (SCD2)", "SCD Type 2 History"]
+)
+
+with tab_dir:
+    st.subheader("Search & Filter Employees")
+    c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
+    search_term = c1.text_input("Search by ID, Name, or Email", placeholder="e.g. EMP-000001")
+    dept_filter = c2.selectbox("Department", ["All", "Research & Development", "Sales", "Human Resources"])
+    status_filter = c3.selectbox("Status", ["All", "Active", "On Leave", "Resigned", "Terminated"])
+    page_size = c4.selectbox("Rows per page", [25, 50, 100], index=0)
+
+    total_rows = mgr.count_employees(search_term, dept_filter, status_filter)
+    max_pages = max(1, (total_rows + page_size - 1) // page_size)
+    page_num = st.number_input("Page", min_value=1, max_value=max_pages, value=1)
+    offset = (page_num - 1) * page_size
+
+    rows = mgr.search_employees(search_term, dept_filter, status_filter, limit=page_size, offset=offset)
+    st.caption(f"Showing {len(rows)} of {total_rows:,} matching employees (Page {page_num} of {max_pages:,})")
+    if rows:
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    else:
+        st.info("No matching employees found.")
+
+with tab_add:
+    st.subheader("Onboard New Employee")
+    with st.form("onboard_employee_form"):
+        col1, col2, col3 = st.columns(3)
+        emp_id = col1.text_input("Employee ID*", placeholder="EMP-100001")
+        first_name = col2.text_input("First Name*")
+        last_name = col3.text_input("Last Name*")
+
+        email = col1.text_input("Email*", placeholder="alex.morgan@enterprise-hr.com")
+        gender = col2.selectbox("Gender", ["Female", "Male", "Non-Binary"])
+        age = col3.number_input("Age", min_value=18, max_value=80, value=30)
+
+        department = col1.selectbox("Department", ["Research & Development", "Sales", "Human Resources"])
+        job_role = col2.text_input("Job Role*", value="Research Scientist")
+        job_level = col3.number_input("Job Level", min_value=1, max_value=10, value=2)
+
+        salary = col1.number_input("Annual Salary ($)", min_value=20000.0, max_value=500000.0, value=85000.0, step=1000.0)
+        hire_date = col2.date_input("Hire Date", value=date.today())
+        status = col3.selectbox("Status", ["Active", "On Leave"])
+
+        submitted = st.form_submit_button("Onboard Employee", type="primary")
+        if submitted:
+            try:
+                emp = Employee(
+                    employee_id=emp_id,
+                    first_name=first_name,
+                    last_name=last_name,
+                    email=email,
+                    gender=gender,
+                    age=int(age),
+                    department=department,
+                    job_role=job_role,
+                    job_level=int(job_level),
+                    salary=float(salary),
+                    hire_date=hire_date,
+                    status=status,
+                )
+                created_id = mgr.create_employee(emp)
+                st.success(f"Employee {created_id} onboarded to OLTP and initial SCD Type 2 record created in Data Warehouse.")
+            except Exception as exc:
+                st.error(f"Could not onboard employee: {exc}")
+
+with tab_upd:
+    st.subheader("Update Department, Designation, Salary, or Status (Creates SCD Type 2 Version)")
+    lookup_id = st.text_input("Enter Employee ID to Update", value="EMP-000001", key="upd_emp_id")
+    emp_data = None
+    if lookup_id:
+        try:
+            emp_data = mgr.get_employee(lookup_id)
+        except Exception as exc:
+            st.warning(str(exc))
+
+    if emp_data:
+        st.info(
+            f"**Current Snapshot:** {emp_data['employee_name']} | {emp_data['department']} | "
+            f"{emp_data['job_role']} (L{emp_data['job_level']}) | ${float(emp_data['salary']):,.2f} | {emp_data['status']}"
+        )
+        with st.form("scd2_update_form"):
+            c1, c2, c3 = st.columns(3)
+            depts = ["Research & Development", "Sales", "Human Resources"]
+            dept_idx = depts.index(emp_data["department"]) if emp_data["department"] in depts else 0
+            new_dept = c1.selectbox("New Department", depts, index=dept_idx)
+            new_role = c2.text_input("New Job Role", value=emp_data["job_role"])
+            new_level = c3.number_input("New Job Level", min_value=1, max_value=10, value=int(emp_data["job_level"]))
+
+            new_salary = c1.number_input("New Annual Salary ($)", min_value=20000.0, value=float(emp_data["salary"]), step=1000.0)
+            statuses = ["Active", "On Leave", "Resigned", "Terminated"]
+            st_idx = statuses.index(emp_data["status"]) if emp_data["status"] in statuses else 0
+            new_status = c2.selectbox("New Status", statuses, index=st_idx)
+            eff_date = c3.date_input("Effective Date", value=date.today())
+            reason = st.text_input("Change Reason", value="Promotion / Compensation Revision")
+
+            if st.form_submit_button("Apply Update & Create SCD2 Version", type="primary"):
+                try:
+                    changed = mgr.update_employee_with_scd2(
+                        employee_id=emp_data["employee_id"],
+                        department=new_dept,
+                        job_role=new_role,
+                        job_level=int(new_level),
+                        salary=float(new_salary),
+                        status=new_status,
+                        effective_date=eff_date,
+                        change_reason=reason,
+                    )
+                    if changed:
+                        st.success("OLTP updated and new SCD Type 2 version created in Dim_Employee without overwriting history.")
+                    else:
+                        st.info("No tracked attributes changed; no new SCD2 version created.")
+                except Exception as exc:
+                    st.error(f"Update failed: {exc}")
+    else:
+        st.warning("Enter a valid existing Employee ID (e.g. EMP-000001).")
+
+with tab_hist:
+    st.subheader("SCD Type 2 Historical Versions (Dim_Employee)")
+    hist_id = st.text_input("Employee ID", value="EMP-000001", key="hist_emp_id")
+    if hist_id:
+        try:
+            history = mgr.get_employee_history(hist_id)
+            if history:
+                st.dataframe(pd.DataFrame(history), use_container_width=True, hide_index=True)
+            else:
+                st.info("No warehouse history found for this Employee ID.")
+        except Exception as exc:
+            st.error(str(exc))

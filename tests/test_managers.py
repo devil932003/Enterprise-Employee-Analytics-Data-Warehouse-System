@@ -1,0 +1,239 @@
+"""Integration tests for Singleton DatabaseConnection and Manager business rules."""
+
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from config.settings import AppConfig, DatabaseConfig, get_settings
+from scripts.initialize_database import initialize_database
+from src.database.db_manager import DatabaseConnection
+from src.entities.employee import Employee
+from src.entities.project import Project, ProjectAssignment
+from src.entities.review import PerformanceReview
+from src.etl.dimension_loader import DimensionLoader
+from src.etl.etl_pipeline import ETLPipeline
+from src.managers.analytics_manager import AnalyticsManager
+from src.managers.employee_manager import EmployeeManager
+from src.managers.project_manager import ProjectManager
+from src.managers.review_manager import ReviewManager
+
+
+@pytest.fixture()
+def seeded_db(tmp_path: Path) -> DatabaseConnection:
+    DatabaseConnection.reset_instance()
+    base = get_settings()
+    db_cfg = DatabaseConfig(
+        backend="sqlite",
+        host="localhost",
+        port=3306,
+        user="root",
+        password="",
+        oltp_db="oltp",
+        staging_db="stg",
+        dw_db="dw",
+        pool_size=2,
+        sqlite_path=tmp_path / "test_mgrs.db",
+    )
+    cfg = AppConfig(
+        base_dir=base.base_dir,
+        ibm_dataset_path=base.ibm_dataset_path,
+        generated_data_dir=base.generated_data_dir,
+        processed_data_dir=tmp_path,
+        default_synthetic_employees=100,
+        default_random_seed=42,
+        etl_batch_size=100,
+        log_level="WARNING",
+        log_file=tmp_path / "test.log",
+        db=db_cfg,
+    )
+    db = DatabaseConnection(cfg)
+    initialize_database(db)
+
+    pipe = ETLPipeline(db)
+    dept_df = pd.DataFrame(
+        [{"department_id": 1, "department_code": "RND", "department_name": "Research & Development", "cost_center": "CC-100", "location": "Bengaluru"}]
+    )
+    proj_df = pd.DataFrame(columns=["project_id", "project_code", "project_name", "department_name", "project_category", "status", "start_date", "end_date", "budget"])
+    emp_df = pd.DataFrame(columns=["employee_id", "first_name", "last_name", "employee_name", "email", "gender", "age", "department", "job_role", "job_level", "salary", "hire_date", "status", "attrition"])
+    pipe.load_oltp_from_dataframes(dept_df, proj_df, emp_df)
+    DimensionLoader(db).load_dim_department(dept_df)
+    yield db
+    DatabaseConnection.reset_instance()
+
+
+def test_singleton_database_connection(seeded_db: DatabaseConnection) -> None:
+    db2 = DatabaseConnection()
+    assert seeded_db is db2
+
+
+def test_project_over_allocation_and_duplicate_review_prevention(seeded_db: DatabaseConnection) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    rev_mgr = ReviewManager(seeded_db)
+
+    emp_mgr.create_employee(
+        Employee(
+            employee_id="EMP-000050",
+            first_name="Neha",
+            last_name="Verma",
+            email="neha.verma@enterprise-hr.com",
+            gender="Female",
+            age=31,
+            department="Research & Development",
+            job_role="Research Scientist",
+            job_level=3,
+            salary=110000.0,
+            hire_date=date(2022, 3, 1),
+        )
+    )
+
+    p1 = proj_mgr.create_project(
+        Project("PRJ-101", "Alpha", "Research & Development", "ML", date(2025, 1, 1))
+    )
+    p2 = proj_mgr.create_project(
+        Project("PRJ-102", "Beta", "Research & Development", "Data", date(2025, 1, 1))
+    )
+
+    proj_mgr.assign_employee(ProjectAssignment("EMP-000050", p1, 60.0, date(2025, 2, 1)))
+    with pytest.raises(ValueError, match="Over-allocation prevented"):
+        proj_mgr.assign_employee(ProjectAssignment("EMP-000050", p2, 50.0, date(2025, 2, 1)))
+
+    rev_mgr.submit_review(
+        PerformanceReview("EMP-000050", p1, date(2025, 12, 15), "2025-H2", 4.4, 5, 91.0)
+    )
+    with pytest.raises(ValueError, match="Duplicate review rejected"):
+        rev_mgr.submit_review(
+            PerformanceReview("EMP-000050", p1, date(2025, 12, 20), "2025-H2", 4.6, 5, 93.0)
+        )
+
+
+def test_review_edit_updates_warehouse_and_department_rank(seeded_db: DatabaseConnection) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    rev_mgr = ReviewManager(seeded_db)
+
+    for employee_id, first_name in [("EMP-000051", "Neha"), ("EMP-000052", "Arun")]:
+        emp_mgr.create_employee(
+            Employee(
+                employee_id=employee_id,
+                first_name=first_name,
+                last_name="Verma",
+                email=f"{employee_id.lower()}@enterprise-hr.com",
+                gender="Female",
+                age=31,
+                department="Research & Development",
+                job_role="Research Scientist",
+                job_level=3,
+                salary=110000.0,
+                hire_date=date(2022, 3, 1),
+            )
+        )
+
+    project_id = proj_mgr.create_project(
+        Project("PRJ-103", "Gamma", "Research & Development", "ML", date(2025, 1, 1))
+    )
+    proj_mgr.assign_employee(ProjectAssignment("EMP-000051", project_id, 50.0, date(2025, 1, 15)))
+    proj_mgr.assign_employee(ProjectAssignment("EMP-000052", project_id, 50.0, date(2025, 1, 15)))
+    first_review = PerformanceReview(
+        "EMP-000051", project_id, date(2025, 12, 15), "2025-H2", 4.8, 5, 90.0
+    )
+    rev_mgr.submit_review(first_review)
+    rev_mgr.submit_review(
+        PerformanceReview("EMP-000052", project_id, date(2025, 12, 15), "2025-H2", 4.0, 4, 80.0)
+    )
+
+    first_review.performance_score = 3.2
+    first_review.rating = 3
+    rev_mgr.update_review(first_review)
+
+    ranked = AnalyticsManager(seeded_db).get_top_performers_by_department(
+        department="Research & Development", top_n=5
+    )
+    rank_by_employee = {row["employee_id"]: int(row["dept_rank"]) for row in ranked}
+    score_by_employee = {row["employee_id"]: float(row["avg_score"]) for row in ranked}
+    assert rank_by_employee == {"EMP-000052": 1, "EMP-000051": 2}
+    assert score_by_employee["EMP-000051"] == 3.2
+
+
+def test_project_edit_date_validation_and_employee_project_filtering(seeded_db: DatabaseConnection) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    rev_mgr = ReviewManager(seeded_db)
+
+    for eid, fname in [("EMP-000060", "Riya"), ("EMP-000061", "Kabir"), ("EMP-000062", "Meera")]:
+        emp_mgr.create_employee(
+            Employee(
+                employee_id=eid,
+                first_name=fname,
+                last_name="Singh",
+                email=f"{eid.lower()}@enterprise-hr.com",
+                gender="Female",
+                age=28,
+                department="Research & Development",
+                job_role="Research Scientist",
+                job_level=2,
+                salary=95000.0,
+                hire_date=date(2023, 1, 1),
+            )
+        )
+
+    p1 = proj_mgr.create_project(
+        Project("PRJ-201", "Cloud DW", "Research & Development", "Data", date(2025, 1, 1), end_date=date(2025, 6, 30))
+    )
+    p2 = proj_mgr.create_project(
+        Project("PRJ-202", "AI Engine", "Research & Development", "ML", date(2025, 2, 1), end_date=date(2025, 8, 31))
+    )
+
+    # Editing a project with invalid dates via backend manager is rejected
+    invalid_edit = Project(
+        project_id=p1,
+        project_code="PRJ-201",
+        project_name="Cloud DW",
+        department="Research & Development",
+        project_category="Data",
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 2, 1),
+    )
+    # Bypass __post_init__ via attribute mutation to verify backend update_project guard
+    invalid_edit.end_date = date(2025, 1, 1)
+    with pytest.raises(ValueError, match="cannot be the same"):
+        proj_mgr.update_project(invalid_edit)
+
+    invalid_edit.end_date = date(2024, 12, 31)
+    with pytest.raises(ValueError, match="must be later"):
+        proj_mgr.update_project(invalid_edit)
+
+    valid_edit = Project(
+        project_id=p1,
+        project_code="PRJ-201",
+        project_name="Cloud DW v2",
+        department="Research & Development",
+        project_category="Data",
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 9, 30),
+    )
+    proj_mgr.update_project(valid_edit)
+    updated_list = {p["project_id"]: p for p in proj_mgr.list_projects()}
+    assert updated_list[p1]["project_name"] == "Cloud DW v2"
+
+    # Assign EMP-000060 -> p1, EMP-000061 -> p2, EMP-000062 -> none
+    proj_mgr.assign_employee(ProjectAssignment("EMP-000060", p1, 50.0, date(2025, 1, 15)))
+    proj_mgr.assign_employee(ProjectAssignment("EMP-000061", p2, 50.0, date(2025, 2, 15)))
+
+    emp60_projects = proj_mgr.get_employee_assigned_projects("EMP-000060")
+    assert [int(p["project_id"]) for p in emp60_projects] == [p1]
+    assert proj_mgr.get_employee_assigned_projects("EMP-000062") == []
+
+    # Unrelated project selected through invalid request -> Rejected by backend
+    with pytest.raises(ValueError, match="not assigned"):
+        rev_mgr.submit_review(
+            PerformanceReview("EMP-000060", p2, date(2025, 6, 15), "2025-H1", 4.2, 4, 85.0)
+        )
+
+    # Valid employee-project combination -> Accepted
+    rid = rev_mgr.submit_review(
+        PerformanceReview("EMP-000060", p1, date(2025, 6, 15), "2025-H1", 4.2, 4, 85.0)
+    )
+    assert rid > 0
