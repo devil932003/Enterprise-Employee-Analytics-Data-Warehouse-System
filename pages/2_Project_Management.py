@@ -151,7 +151,7 @@ with tab_port:
         st.dataframe(pd.DataFrame(projects), use_container_width=True, hide_index=True)
 
 with tab_assign:
-    st.subheader("Assign Employee to Project (Max 100% Active Allocation)")
+    st.subheader("Assign Employee to Project (Date-Window Peak <= 100% Allocation)")
     projects = mgr.list_projects()
     if not projects:
         st.info("Create a project first before assigning employees.")
@@ -180,61 +180,117 @@ with tab_assign:
         else:
             st.caption(
                 f"Project Duration: **{proj_start.isoformat()}** to "
-                f"**{proj_end.isoformat() if proj_end else 'Ongoing'}**"
+                f"**{proj_end.isoformat() if proj_end else 'Ongoing'}** | Status: **{sel_proj['status']}**"
             )
 
-            # Live Employee Bandwidth Lookup
+            default_start_dt = _clamp_date(date.today(), proj_start, proj_end)
+            default_end_dt = proj_end if proj_end is not None else (default_start_dt + timedelta(days=30))
+
+            d_c1, d_c2, d_c3 = st.columns([1, 1, 1])
+            assign_start_dt = d_c1.date_input(
+                "Assignment Start Date*",
+                value=default_start_dt,
+                min_value=proj_start,
+                max_value=proj_end,
+                key=f"assign_win_start_{sel_pid}",
+            )
+            has_end_date = d_c3.checkbox(
+                "Specify Assignment End Date",
+                value=(proj_end is not None),
+                key=f"assign_has_end_{sel_pid}",
+            )
+            if has_end_date:
+                assign_end_dt: Optional[date] = d_c2.date_input(
+                    "Assignment End Date*",
+                    value=_clamp_date(default_end_dt, assign_start_dt, proj_end),
+                    min_value=assign_start_dt,
+                    max_value=proj_end,
+                    key=f"assign_win_end_{sel_pid}",
+                )
+            else:
+                assign_end_dt = None
+
+            window_dates_valid = True
+            if assign_start_dt < proj_start or (proj_end is not None and assign_start_dt > proj_end):
+                window_dates_valid = False
+                st.error(
+                    f"Assignment Start Date ({assign_start_dt}) must be between "
+                    f"{proj_start} and {proj_end or 'Ongoing'}."
+                )
+            if assign_end_dt is not None:
+                if assign_end_dt < assign_start_dt:
+                    window_dates_valid = False
+                    st.error("Assignment End Date cannot be earlier than Assignment Start Date.")
+                elif proj_end is not None and assign_end_dt > proj_end:
+                    window_dates_valid = False
+                    st.error(f"Assignment End Date ({assign_end_dt}) cannot be later than Project End Date ({proj_end}).")
+
+            # Live Employee Bandwidth Lookup for the Selected Date Window
             bandwidth_info: Optional[Dict[str, Any]] = None
             emp_valid_for_submit = False
 
             if not normalized_emp_id:
-                st.info("Enter an Employee ID above (and press Enter) to view their current bandwidth before assigning.")
-            else:
+                st.info("Enter an Employee ID above (and press Enter) to check bandwidth for the selected dates.")
+            elif window_dates_valid:
                 try:
                     validated_emp_id = validate_employee_id(normalized_emp_id)
-                    bandwidth_info = mgr.get_employee_bandwidth(validated_emp_id)
+                    bandwidth_info = mgr.get_employee_bandwidth(
+                        validated_emp_id,
+                        window_start=assign_start_dt,
+                        window_end=assign_end_dt,
+                    )
                     if bandwidth_info is None:
                         st.error(f"Employee '{validated_emp_id}' does not exist.")
                     else:
                         emp_valid_for_submit = True
-                        allocated_pct = float(bandwidth_info["allocated_pct"])
+                        peak_pct = float(bandwidth_info["allocated_pct"])
                         available_pct = float(bandwidth_info["available_pct"])
                         emp_status = str(bandwidth_info["status"])
+                        win_label = (
+                            f"{assign_start_dt.isoformat()} to {assign_end_dt.isoformat()}"
+                            if assign_end_dt is not None
+                            else f"{assign_start_dt.isoformat()} onward"
+                        )
 
                         st.markdown(
                             f"**{bandwidth_info['employee_name']}** (`{bandwidth_info['employee_id']}`) — "
                             f"{bandwidth_info['job_role']} | {bandwidth_info['department']} | "
-                            f"Status: **{emp_status}**"
+                            f"Status: **{emp_status}** | Window: **{win_label}**"
                         )
 
                         m1, m2, m3 = st.columns(3)
-                        m1.metric("Current Active Allocation", f"{allocated_pct:.1f}%")
-                        m2.metric("Available Bandwidth", f"{available_pct:.1f}%")
-                        m3.metric("Active Projects", f"{bandwidth_info['active_projects_count']}")
+                        m1.metric("Peak Concurrent Allocation", f"{peak_pct:.1f}%")
+                        m2.metric("Available Bandwidth (Window)", f"{available_pct:.1f}%")
+                        m3.metric("Clashing Projects in Window", f"{bandwidth_info['active_projects_count']}")
 
                         st.progress(
-                            min(1.0, max(0.0, allocated_pct / 100.0)),
-                            text=f"Capacity Used: {allocated_pct:.1f}% | Free Bandwidth: {available_pct:.1f}%",
+                            min(1.0, max(0.0, peak_pct / 100.0)),
+                            text=f"Peak Load in Window: {peak_pct:.1f}% | Free Bandwidth: {available_pct:.1f}%",
                         )
+
+                        if bandwidth_info.get("peak_date") and peak_pct > 0:
+                            st.caption(
+                                f"Peak concurrent load of **{peak_pct:.1f}%** occurs on **{bandwidth_info['peak_date']}**."
+                            )
 
                         if emp_status not in ("Active", "On Leave"):
                             st.warning(
                                 f"Note: {bandwidth_info['employee_name']} currently has status '{emp_status}'."
                             )
 
-                        active_list = bandwidth_info["active_assignments"]
-                        if active_list:
+                        clashing_list = bandwidth_info["clashing_projects"]
+                        if clashing_list:
                             already_on_selected = any(
-                                int(a["project_id"]) == sel_pid for a in active_list
+                                int(a["project_id"]) == sel_pid for a in clashing_list
                             )
                             if already_on_selected:
                                 st.warning(
-                                    f"{bandwidth_info['employee_id']} already has an active assignment on "
+                                    f"{bandwidth_info['employee_id']} already has an overlapping assignment on "
                                     f"**{sel_proj['project_code']} — {sel_proj['project_name']}**."
                                 )
-                            with st.expander("View Current Active Project Allocations", expanded=False):
+                            with st.expander("View Overlapping / Clashing Project Allocations", expanded=True):
                                 st.dataframe(
-                                    pd.DataFrame(active_list)[
+                                    pd.DataFrame(clashing_list)[
                                         [
                                             "project_code",
                                             "project_name",
@@ -242,6 +298,8 @@ with tab_assign:
                                             "allocation_pct",
                                             "start_date",
                                             "end_date",
+                                            "overlap_start",
+                                            "overlap_end",
                                         ]
                                     ],
                                     use_container_width=True,
@@ -249,16 +307,13 @@ with tab_assign:
                                 )
 
                         if available_pct <= 0:
-                            st.warning(
-                                f"{bandwidth_info['employee_id']} is at 100% active capacity (0% free bandwidth). "
-                                "Active assignments will be rejected unless saved as inactive."
+                            st.error(
+                                f"0% bandwidth available for {bandwidth_info['employee_id']} during {win_label}. "
+                                "Pick dates after existing projects finish or reduce/remove overlapping load."
                             )
                 except ValueError as exc:
                     st.error(str(exc))
 
-            default_assign_dt = _clamp_date(date.today(), proj_start, proj_end)
-
-            # Dynamically adjust slider bounds/defaults to match available bandwidth
             avail_int = int(bandwidth_info["available_pct"]) if bandwidth_info is not None else 100
             if avail_int >= 5:
                 slider_max = min(100, avail_int)
@@ -267,9 +322,10 @@ with tab_assign:
                 slider_max = avail_int
                 slider_default = avail_int
             else:
-                # When 0% bandwidth remains, keep slider valid in case user unchecks 'Active Assignment'
                 slider_max = 100
                 slider_default = 50
+
+            win_sig = f"{assign_start_dt.isoformat()}_{assign_end_dt.isoformat() if assign_end_dt else 'OPEN'}"
 
             with st.form("assign_emp_form"):
                 c1, c2 = st.columns(2)
@@ -286,7 +342,7 @@ with tab_assign:
                             max_value=slider_max,
                             value=min_val,
                             step=1,
-                            key=f"assign_alloc_fixed_{normalized_emp_id}_{slider_max}",
+                            key=f"assign_alloc_num_{normalized_emp_id}_{win_sig}_{slider_max}",
                         )
                     )
                 else:
@@ -296,46 +352,34 @@ with tab_assign:
                         max_value=slider_max,
                         value=min(default_val, slider_max),
                         step=step_val,
-                        key=f"assign_alloc_slider_{normalized_emp_id}_{slider_max}",
+                        key=f"assign_alloc_slider_{normalized_emp_id}_{win_sig}_{slider_max}",
                     )
 
                 is_active = c1.checkbox("Active Assignment", value=(avail_int > 0))
-                start_dt = c2.date_input(
-                    "Start Date*",
-                    value=default_assign_dt,
-                    min_value=proj_start,
-                    max_value=proj_end,
-                    key=f"assign_start_date_{sel_pid}",
-                )
 
                 if st.form_submit_button(
                     "Assign Employee",
                     type="primary",
-                    disabled=not emp_valid_for_submit,
+                    disabled=not (emp_valid_for_submit and window_dates_valid),
                 ):
-                    if start_dt < proj_start or (proj_end is not None and start_dt > proj_end):
-                        st.error(
-                            f"Assignment Start Date ({start_dt}) must be between "
-                            f"{proj_start} and {proj_end or 'Ongoing'}."
+                    try:
+                        assignment = ProjectAssignment(
+                            employee_id=normalized_emp_id,
+                            project_id=sel_pid,
+                            allocation_pct=float(alloc_pct),
+                            start_date=assign_start_dt,
+                            end_date=assign_end_dt,
+                            role_on_project=role_on_proj,
+                            is_active=is_active,
                         )
-                    else:
-                        try:
-                            assignment = ProjectAssignment(
-                                employee_id=normalized_emp_id,
-                                project_id=sel_pid,
-                                allocation_pct=float(alloc_pct),
-                                start_date=start_dt,
-                                role_on_project=role_on_proj,
-                                is_active=is_active,
-                            )
-                            aid = mgr.assign_employee(assignment)
-                            st.session_state["assign_flash_success"] = (
-                                f"Assignment #{aid} saved successfully for {normalized_emp_id} "
-                                f"({alloc_pct}% on {sel_proj['project_code']})."
-                            )
-                            st.rerun()
-                        except Exception as exc:
-                            st.error(f"Assignment rejected: {exc}")
+                        aid = mgr.assign_employee(assignment)
+                        st.session_state["assign_flash_success"] = (
+                            f"Assignment #{aid} saved successfully for {normalized_emp_id} "
+                            f"({alloc_pct}% on {sel_proj['project_code']} from {assign_start_dt} to {assign_end_dt or 'Ongoing'})."
+                        )
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Assignment rejected: {exc}")
 
             if "assign_flash_success" in st.session_state:
                 st.success(st.session_state.pop("assign_flash_success"))
