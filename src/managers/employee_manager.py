@@ -47,10 +47,55 @@ class EmployeeManager(BaseManager):
             raise ValueError(f"Employee status '{status_name}' does not exist.")
         return int(row["status_id"] if isinstance(row, dict) else row[0])
 
+    def _ensure_sequence_seeded(self, cursor: Any) -> None:
+        """Seed EmployeeIdSequence once if empty and Employees already contains EMP-XXXXXX rows."""
+        chk_sql = self.db._adapt_sql(f"SELECT 1 FROM {self.oltp('EmployeeIdSequence')} LIMIT 1")
+        cursor.execute(chk_sql)
+        if cursor.fetchone() is not None:
+            return
+
+        if self.db.backend == "mysql":
+            seed_sql = f"""
+                INSERT INTO {self.oltp('EmployeeIdSequence')} (seq_id)
+                SELECT max_num
+                FROM (
+                    SELECT COALESCE(MAX(CAST(SUBSTRING(employee_id, 5) AS UNSIGNED)), 0) AS max_num
+                    FROM {self.oltp('Employees')}
+                    WHERE employee_id REGEXP '^EMP-[0-9]+$'
+                ) AS t
+                WHERE t.max_num > 0
+                  AND NOT EXISTS (SELECT 1 FROM {self.oltp('EmployeeIdSequence')})
+            """
+        else:
+            seed_sql = """
+                INSERT INTO EmployeeIdSequence (seq_id)
+                SELECT COALESCE(MAX(CAST(SUBSTR(employee_id, 5) AS INTEGER)), 0)
+                FROM Employees
+                WHERE employee_id GLOB 'EMP-[0-9]*'
+                  AND NOT EXISTS (SELECT 1 FROM EmployeeIdSequence)
+                HAVING COALESCE(MAX(CAST(SUBSTR(employee_id, 5) AS INTEGER)), 0) > 0
+            """
+        cursor.execute(seed_sql)
+
+    def _generate_employee_id(self, cursor: Any) -> str:
+        """Generate the next concurrency-safe EMP-XXXXXX ID via database AUTO_INCREMENT."""
+        self._ensure_sequence_seeded(cursor)
+        if self.db.backend == "mysql":
+            cursor.execute(f"INSERT INTO {self.oltp('EmployeeIdSequence')} () VALUES ()")
+        else:
+            cursor.execute("INSERT INTO EmployeeIdSequence DEFAULT VALUES")
+
+        if not cursor.lastrowid:
+            raise RuntimeError("Database did not return a generated sequence ID for EmployeeIdSequence.")
+        seq_id = int(cursor.lastrowid)
+        return validate_employee_id(f"EMP-{seq_id:06d}")
+
     def create_employee(self, emp: Employee) -> str:
         """Insert a new employee into OLTP and create initial SCD Type 2 record in DW."""
+        was_auto = emp.employee_id is None
         try:
             with self.tx.atomic() as (_, cursor):
+                eid = self._generate_employee_id(cursor) if was_auto else validate_employee_id(emp.employee_id or "")
                 dept_id = self._resolve_department_id(cursor, emp.department)
                 role_id = self._resolve_role_id(cursor, emp.job_role, dept_id)
                 status_id = self._resolve_status_id(cursor, emp.status)
@@ -68,7 +113,7 @@ class EmployeeManager(BaseManager):
                 cursor.execute(
                     oltp_sql,
                     (
-                        emp.employee_id,
+                        eid,
                         emp.first_name,
                         emp.last_name,
                         emp.full_name,
@@ -102,7 +147,7 @@ class EmployeeManager(BaseManager):
                 cursor.execute(
                     dw_sql,
                     (
-                        emp.employee_id,
+                        eid,
                         emp.full_name,
                         emp.email,
                         emp.gender,
@@ -120,10 +165,12 @@ class EmployeeManager(BaseManager):
                         "Initial Hire",
                     ),
                 )
-            self.logger.info("Created employee %s (%s)", emp.employee_id, emp.full_name)
-            return emp.employee_id
+
+            emp.employee_id = eid
+            self.logger.info("Created employee %s (%s)", eid, emp.full_name)
+            return eid
         except Exception as exc:
-            self.logger.error("Failed to create employee %s: %s", emp.employee_id, exc)
+            self.logger.error("Failed to create employee %s: %s", emp.employee_id or "<auto>", exc)
             raise
 
     def get_employee(self, employee_id: str) -> Optional[Dict[str, Any]]:

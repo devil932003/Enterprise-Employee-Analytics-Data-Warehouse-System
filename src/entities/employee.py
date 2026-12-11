@@ -19,7 +19,6 @@ from src.utils.validators import (
 class Employee:
     """Represents an operational Employee entity."""
 
-    employee_id: str
     first_name: str
     last_name: str
     email: str
@@ -30,6 +29,7 @@ class Employee:
     job_level: int
     salary: float
     hire_date: date
+    employee_id: Optional[str] = None
     status: str = "Active"
     attrition: str = "No"
     termination_date: Optional[date] = None
@@ -38,7 +38,8 @@ class Employee:
     over_time: str = "No"
 
     def __post_init__(self) -> None:
-        self.employee_id = validate_employee_id(self.employee_id)
+        if self.employee_id is not None:
+            self.employee_id = validate_employee_id(self.employee_id)
         self.first_name = self.first_name.strip()
         self.last_name = self.last_name.strip()
         if not self.first_name or not self.last_name:
@@ -80,7 +81,8 @@ class Employee:
             self.job_level = int(new_level)
 
     def __str__(self) -> str:
+        emp_id_display = self.employee_id or "PENDING"
         return (
-            f"Employee({self.employee_id} | {self.full_name} | {self.department} | "
+            f"Employee({emp_id_display} | {self.full_name} | {self.department} | "
             f"{self.job_role} L{self.job_level} | ${self.salary:,.2f} | {self.status})"
         )

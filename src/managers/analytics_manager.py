@@ -166,27 +166,6 @@ class AnalyticsManager(BaseManager):
         """
         return self.db.execute_query(sql, tuple(params))
 
-    def get_salary_distribution_buckets(self, department: Optional[str] = None) -> List[Dict[str, Any]]:
-        dept_filter = "AND department = %s" if (department and department != "All") else ""
-        params = (department,) if (department and department != "All") else ()
-        sql = f"""
-            SELECT
-                department,
-                CASE
-                    WHEN salary < 50000 THEN '< $50k'
-                    WHEN salary < 80000 THEN '$50k - $80k'
-                    WHEN salary < 120000 THEN '$80k - $120k'
-                    WHEN salary < 180000 THEN '$120k - $180k'
-                    ELSE '$180k+'
-                END AS salary_band,
-                COUNT(*) AS employee_count
-            FROM {self.dw('Dim_Employee')}
-            WHERE is_current = 1 {dept_filter}
-            GROUP BY department, salary_band
-            ORDER BY department, MIN(salary)
-        """
-        return self.db.execute_query(sql, params)
-
     def get_attrition_trends(self, department: Optional[str] = None) -> List[Dict[str, Any]]:
         dept_filter = "AND department = %s" if (department and department != "All") else ""
         params = (department,) if (department and department != "All") else ()
@@ -201,47 +180,3 @@ class AnalyticsManager(BaseManager):
             ORDER BY department, job_level
         """
         return self.db.execute_query(sql, params)
-
-    def get_project_allocation_bottlenecks(self, limit: int = 20) -> List[Dict[str, Any]]:
-        sql = f"""
-            SELECT p.project_code, p.project_name, d.department_name AS department,
-                   p.status,
-                   COUNT(DISTINCT ea.employee_id) AS assigned_employees,
-                   ROUND(COALESCE(SUM(ea.allocation_pct), 0) / 100.0, 2) AS total_fte
-            FROM {self.oltp('Projects')} p
-            JOIN {self.oltp('Departments')} d ON p.department_id = d.department_id
-            LEFT JOIN {self.oltp('EmployeeAssignments')} ea
-                ON p.project_id = ea.project_id AND ea.is_active = 1
-            GROUP BY p.project_code, p.project_name, d.department_name, p.status
-            ORDER BY total_fte DESC, assigned_employees DESC
-            LIMIT %s
-        """
-        return self.db.execute_query(sql, (limit,))
-
-    def get_department_headcount(self) -> List[Dict[str, Any]]:
-        sql = f"""
-            SELECT department,
-                   SUM(CASE WHEN status IN ('Active', 'On Leave') THEN 1 ELSE 0 END) AS active_count,
-                   SUM(CASE WHEN attrition = 'Yes' THEN 1 ELSE 0 END) AS exited_count,
-                   COUNT(*) AS total_count,
-                   ROUND(AVG(salary), 2) AS avg_salary
-            FROM {self.dw('Dim_Employee')}
-            WHERE is_current = 1
-            GROUP BY department
-            ORDER BY total_count DESC
-        """
-        return self.db.execute_query(sql)
-
-    def get_employee_performance_history(self, employee_id: str) -> List[Dict[str, Any]]:
-        sql = f"""
-            SELECT dt.full_date AS review_date, f.review_period, p.project_name,
-                   f.performance_score, f.rating, f.productivity_index,
-                   e.department, e.job_role, e.salary
-            FROM {self.dw('Fact_PerformanceReviews')} f
-            JOIN {self.dw('Dim_Employee')} e ON f.employee_key = e.employee_key
-            JOIN {self.dw('Dim_Project')} p ON f.project_key = p.project_key
-            JOIN {self.dw('Dim_Date')} dt ON f.review_date_key = dt.date_key
-            WHERE e.employee_id = %s
-            ORDER BY dt.full_date ASC
-        """
-        return self.db.execute_query(sql, (employee_id,))

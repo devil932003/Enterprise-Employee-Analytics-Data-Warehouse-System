@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS Employees (
     CONSTRAINT chk_emp_dates CHECK (termination_date IS NULL OR termination_date >= hire_date)
 ) ENGINE=InnoDB;
 
+-- 4b. Atomic Sequence Table for Auto-Generating EMP-XXXXXX IDs
+CREATE TABLE IF NOT EXISTS EmployeeIdSequence (
+    seq_id      BIGINT AUTO_INCREMENT PRIMARY KEY,
+    created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 -- 5. Projects
 CREATE TABLE IF NOT EXISTS Projects (
     project_id          INT AUTO_INCREMENT PRIMARY KEY,

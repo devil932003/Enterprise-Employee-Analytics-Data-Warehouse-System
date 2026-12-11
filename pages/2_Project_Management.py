@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from typing import Any, Optional
 
 import pandas as pd
 import streamlit as st
@@ -16,15 +17,32 @@ st.title("Project Management & Resource Allocation")
 
 mgr = ProjectManager(DatabaseConnection())
 
+
+def _parse_date(val: Any) -> Optional[date]:
+    if val is None or val == "":
+        return None
+    if isinstance(val, date):
+        return val
+    try:
+        return date.fromisoformat(str(val)[:10])
+    except ValueError:
+        return None
+
+
+def _clamp_date(target: date, start_dt: date, end_dt: Optional[date]) -> date:
+    if target < start_dt:
+        return start_dt
+    if end_dt is not None and target > end_dt:
+        return end_dt
+    return target
+
+
 tab_port, tab_assign, tab_team, tab_bottle = st.tabs(
     ["Project Portfolio", "Assign Employee", "Project Teams", "Allocation Bottlenecks"]
 )
 
 with tab_port:
-    st.subheader("Enterprise Projects")
     projects = mgr.list_projects()
-    if projects:
-        st.dataframe(pd.DataFrame(projects), use_container_width=True, hide_index=True)
 
     with st.expander("Create New Project"):
         dc1, dc2 = st.columns(2)
@@ -127,35 +145,70 @@ with tab_port:
                     except Exception as exc:
                         st.error(f"Error updating project: {exc}")
 
+    st.subheader("Enterprise Projects")
+    if projects:
+        st.dataframe(pd.DataFrame(projects), use_container_width=True, hide_index=True)
+
 with tab_assign:
     st.subheader("Assign Employee to Project (Max 100% Active Allocation)")
     projects = mgr.list_projects()
-    proj_options = {f"{p['project_code']} — {p['project_name']}": p["project_id"] for p in projects}
+    if not projects:
+        st.info("Create a project first before assigning employees.")
+    else:
+        proj_by_label = {f"{p['project_code']} — {p['project_name']}": p for p in projects}
+        selected_proj_label = st.selectbox(
+            "Project*",
+            list(proj_by_label.keys()),
+            key="assign_proj_select",
+        )
+        sel_proj = proj_by_label[selected_proj_label]
+        sel_pid = int(sel_proj["project_id"])
+        proj_start = _parse_date(sel_proj.get("start_date"))
+        proj_end = _parse_date(sel_proj.get("end_date"))
 
-    with st.form("assign_emp_form"):
-        c1, c2 = st.columns(2)
-        emp_id = c1.text_input("Employee ID*", placeholder="EMP-000001")
-        selected_proj_label = c2.selectbox("Project*", list(proj_options.keys()) if proj_options else ["None"])
-        alloc_pct = c1.slider("Allocation %", min_value=5, max_value=100, value=50, step=5)
-        role_on_proj = c2.text_input("Role on Project", value="Contributor")
-        start_dt = c1.date_input("Start Date", value=date.today())
-        is_active = c2.checkbox("Active Assignment", value=True)
+        if proj_start is None:
+            st.error("Selected project does not have a valid Start Date. Please update the project first.")
+        else:
+            st.caption(
+                f"Project Duration: **{proj_start.isoformat()}** to "
+                f"**{proj_end.isoformat() if proj_end else 'Ongoing'}**"
+            )
+            default_assign_dt = _clamp_date(date.today(), proj_start, proj_end)
 
-        if st.form_submit_button("Assign Employee", type="primary"):
-            try:
-                pid = proj_options[selected_proj_label]
-                assignment = ProjectAssignment(
-                    employee_id=emp_id,
-                    project_id=int(pid),
-                    allocation_pct=float(alloc_pct),
-                    start_date=start_dt,
-                    role_on_project=role_on_proj,
-                    is_active=is_active,
+            with st.form("assign_emp_form"):
+                c1, c2 = st.columns(2)
+                emp_id = c1.text_input("Employee ID*", placeholder="EMP-000001")
+                alloc_pct = c2.slider("Allocation %", min_value=5, max_value=100, value=50, step=5)
+                role_on_proj = c1.text_input("Role on Project", value="Contributor")
+                start_dt = c2.date_input(
+                    "Start Date*",
+                    value=default_assign_dt,
+                    min_value=proj_start,
+                    max_value=proj_end,
+                    key=f"assign_start_date_{sel_pid}",
                 )
-                aid = mgr.assign_employee(assignment)
-                st.success(f"Assignment #{aid} saved successfully.")
-            except Exception as exc:
-                st.error(f"Assignment rejected: {exc}")
+                is_active = c1.checkbox("Active Assignment", value=True)
+
+                if st.form_submit_button("Assign Employee", type="primary"):
+                    if start_dt < proj_start or (proj_end is not None and start_dt > proj_end):
+                        st.error(
+                            f"Assignment Start Date ({start_dt}) must be between "
+                            f"{proj_start} and {proj_end or 'Ongoing'}."
+                        )
+                    else:
+                        try:
+                            assignment = ProjectAssignment(
+                                employee_id=emp_id,
+                                project_id=sel_pid,
+                                allocation_pct=float(alloc_pct),
+                                start_date=start_dt,
+                                role_on_project=role_on_proj,
+                                is_active=is_active,
+                            )
+                            aid = mgr.assign_employee(assignment)
+                            st.success(f"Assignment #{aid} saved successfully.")
+                        except Exception as exc:
+                            st.error(f"Assignment rejected: {exc}")
 
 with tab_team:
     st.subheader("View Project Team")

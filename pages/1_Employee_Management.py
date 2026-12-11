@@ -47,29 +47,28 @@ with tab_dir:
 
 with tab_add:
     st.subheader("Onboard New Employee")
+    st.caption("Employee ID is generated automatically by the database upon submission.")
     with st.form("onboard_employee_form"):
         col1, col2, col3 = st.columns(3)
-        emp_id = col1.text_input("Employee ID*", placeholder="EMP-100001")
-        first_name = col2.text_input("First Name*")
-        last_name = col3.text_input("Last Name*")
+        first_name = col1.text_input("First Name*")
+        last_name = col2.text_input("Last Name*")
+        email = col3.text_input("Email*", placeholder="alex.morgan@enterprise-hr.com")
 
-        email = col1.text_input("Email*", placeholder="alex.morgan@enterprise-hr.com")
-        gender = col2.selectbox("Gender", ["Female", "Male", "Non-Binary"])
-        age = col3.number_input("Age", min_value=18, max_value=80, value=30)
+        gender = col1.selectbox("Gender", ["Female", "Male", "Non-Binary"])
+        age = col2.number_input("Age", min_value=18, max_value=80, value=30)
+        department = col3.selectbox("Department", ["Research & Development", "Sales", "Human Resources"])
 
-        department = col1.selectbox("Department", ["Research & Development", "Sales", "Human Resources"])
-        job_role = col2.text_input("Job Role*", value="Research Scientist")
-        job_level = col3.number_input("Job Level", min_value=1, max_value=10, value=2)
+        job_role = col1.text_input("Job Role*", value="Research Scientist")
+        job_level = col2.number_input("Job Level", min_value=1, max_value=10, value=2)
+        salary = col3.number_input("Annual Salary ($)", min_value=20000.0, max_value=500000.0, value=85000.0, step=1000.0)
 
-        salary = col1.number_input("Annual Salary ($)", min_value=20000.0, max_value=500000.0, value=85000.0, step=1000.0)
-        hire_date = col2.date_input("Hire Date", value=date.today())
-        status = col3.selectbox("Status", ["Active", "On Leave"])
+        hire_date = col1.date_input("Hire Date", value=date.today())
+        status = col2.selectbox("Status", ["Active", "On Leave"])
 
         submitted = st.form_submit_button("Onboard Employee", type="primary")
         if submitted:
             try:
                 emp = Employee(
-                    employee_id=emp_id,
                     first_name=first_name,
                     last_name=last_name,
                     email=email,

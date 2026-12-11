@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Dict
+from typing import Any, Dict, Optional
 
 import pandas as pd
 import streamlit as st
@@ -22,6 +22,26 @@ db = DatabaseConnection()
 emp_mgr = EmployeeManager(db)
 rev_mgr = ReviewManager(db)
 proj_mgr = ProjectManager(db)
+
+
+def _parse_date(val: Any) -> Optional[date]:
+    if val is None or val == "":
+        return None
+    if isinstance(val, date):
+        return val
+    try:
+        return date.fromisoformat(str(val)[:10])
+    except ValueError:
+        return None
+
+
+def _clamp_date(target: date, start_dt: date, end_dt: Optional[date]) -> date:
+    if target < start_dt:
+        return start_dt
+    if end_dt is not None and target > end_dt:
+        return end_dt
+    return target
+
 
 tab_sub, tab_hist, tab_edit, tab_recent = st.tabs(
     ["Submit Review", "Employee Review History", "Edit Review", "Recent Reviews"]
@@ -43,7 +63,7 @@ with tab_sub:
         st.session_state["prev_submit_review_emp_id"] = normalized_emp_id
         st.session_state.pop("submit_review_project_select", None)
 
-    proj_map: Dict[str, int] = {}
+    proj_map: Dict[str, Dict[str, Any]] = {}
     selected_proj_label = None
     can_submit = False
 
@@ -79,9 +99,7 @@ with tab_sub:
                     st.warning("No projects are currently assigned to this employee.")
                 else:
                     proj_map = {
-                        f"{p['project_code']} — {p['project_name']} ({float(p['allocation_pct']):.0f}%)": int(
-                            p["project_id"]
-                        )
+                        f"{p['project_code']} — {p['project_name']} ({float(p['allocation_pct']):.0f}%)": p
                         for p in assigned_projects
                     }
                     selected_proj_label = sel_col2.selectbox(
@@ -99,23 +117,57 @@ with tab_sub:
             )
             st.warning(str(exc))
 
+    sel_proj_info = proj_map.get(selected_proj_label) if selected_proj_label else None
+    sub_proj_start = _parse_date(sel_proj_info.get("start_date")) if sel_proj_info else None
+    sub_proj_end = _parse_date(sel_proj_info.get("end_date")) if sel_proj_info else None
+    if sel_proj_info and sub_proj_start is not None:
+        st.caption(
+            f"Valid Review Date Window: **{sub_proj_start.isoformat()}** to "
+            f"**{sub_proj_end.isoformat() if sub_proj_end else 'Ongoing'}**"
+        )
+
     with st.form("submit_review_form"):
         c1, c2, c3 = st.columns(3)
         period = c1.selectbox("Review Period*", ["2026-H2", "2026-H1", "2025-H2", "2025-H1"])
         score = c2.slider("Performance Score (1.00 - 5.00)", min_value=1.0, max_value=5.0, value=4.0, step=0.05)
         rating = c3.selectbox("Overall Rating (1-5)", [1, 2, 3, 4, 5], index=3)
         prod_idx = c1.slider("Productivity Index (0 - 100)", min_value=0.0, max_value=100.0, value=85.0, step=1.0)
-        rev_date = c2.date_input("Review Date", value=date.today())
+
+        if sel_proj_info and sub_proj_start is not None:
+            sel_pid = int(sel_proj_info["project_id"])
+            default_sub_date = _clamp_date(date.today(), sub_proj_start, sub_proj_end)
+            rev_date = c2.date_input(
+                "Review Date",
+                value=default_sub_date,
+                min_value=sub_proj_start,
+                max_value=sub_proj_end,
+                key=f"submit_review_date_{sel_pid}",
+            )
+        else:
+            rev_date = c2.date_input(
+                "Review Date",
+                value=date.today(),
+                disabled=not can_submit,
+                key="submit_review_date_default",
+            )
+
         comments = st.text_area("Reviewer Comments", placeholder="Key achievements and areas for growth...")
 
         if st.form_submit_button("Submit Review", type="primary", disabled=not can_submit):
-            if not can_submit or selected_proj_label not in proj_map:
+            if not can_submit or selected_proj_label not in proj_map or sel_proj_info is None:
                 st.error("Please select a valid Employee ID with an assigned project before submitting.")
+            elif sub_proj_start is not None and (
+                rev_date < sub_proj_start or (sub_proj_end is not None and rev_date > sub_proj_end)
+            ):
+                st.error(
+                    f"Review Date ({rev_date}) must be within the project duration "
+                    f"({sub_proj_start} to {sub_proj_end or 'Ongoing'})."
+                )
             else:
                 try:
                     rev = PerformanceReview(
                         employee_id=normalized_emp_id,
-                        project_id=proj_map[selected_proj_label],
+                        project_id=int(sel_proj_info["project_id"]),
                         review_date=rev_date,
                         review_period=period,
                         performance_score=float(score),
@@ -157,6 +209,18 @@ with tab_edit:
             ),
         )
         selected_review = reviews_by_id[selected_review_id]
+        orig_rev_date = _parse_date(selected_review.get("review_date")) or date.today()
+        edit_proj_start = _parse_date(selected_review.get("project_start_date"))
+        edit_proj_end = _parse_date(selected_review.get("project_end_date"))
+
+        if edit_proj_start is not None:
+            st.caption(
+                f"Project Duration: **{edit_proj_start.isoformat()}** to "
+                f"**{edit_proj_end.isoformat() if edit_proj_end else 'Ongoing'}**"
+            )
+            default_edit_date = _clamp_date(orig_rev_date, edit_proj_start, edit_proj_end)
+        else:
+            default_edit_date = orig_rev_date
 
         with st.form("edit_review_form"):
             c1, c2, c3 = st.columns(3)
@@ -179,33 +243,51 @@ with tab_edit:
                 value=float(selected_review["productivity_index"]),
                 step=0.05,
             )
-            review_date = c1.date_input(
-                "Review Date",
-                value=date.fromisoformat(str(selected_review["review_date"])[:10]),
-            )
+            if edit_proj_start is not None:
+                review_date = c1.date_input(
+                    "Review Date",
+                    value=default_edit_date,
+                    min_value=edit_proj_start,
+                    max_value=edit_proj_end,
+                    key=f"edit_review_date_{selected_review_id}",
+                )
+            else:
+                review_date = c1.date_input(
+                    "Review Date",
+                    value=default_edit_date,
+                    key=f"edit_review_date_{selected_review_id}",
+                )
             comments = st.text_area(
                 "Reviewer Comments",
                 value=selected_review["reviewer_comments"] or "",
             )
 
             if st.form_submit_button("Save Changes", type="primary"):
-                try:
-                    updated_review = PerformanceReview(
-                        employee_id=selected_review["employee_id"],
-                        project_id=int(selected_review["project_id"]),
-                        review_date=review_date,
-                        review_period=selected_review["review_period"],
-                        performance_score=float(review_score),
-                        rating=int(review_rating),
-                        productivity_index=float(review_productivity),
-                        reviewer_comments=comments,
-                        review_id=selected_review_id,
+                if edit_proj_start is not None and (
+                    review_date < edit_proj_start or (edit_proj_end is not None and review_date > edit_proj_end)
+                ):
+                    st.error(
+                        f"Review Date ({review_date}) must be within the project duration "
+                        f"({edit_proj_start} to {edit_proj_end or 'Ongoing'})."
                     )
-                    rev_mgr.update_review(updated_review)
-                    st.cache_data.clear()
-                    st.success(f"Review #{selected_review_id} updated.")
-                except Exception as exc:
-                    st.error(f"Review update failed: {exc}")
+                else:
+                    try:
+                        updated_review = PerformanceReview(
+                            employee_id=selected_review["employee_id"],
+                            project_id=int(selected_review["project_id"]),
+                            review_date=review_date,
+                            review_period=selected_review["review_period"],
+                            performance_score=float(review_score),
+                            rating=int(review_rating),
+                            productivity_index=float(review_productivity),
+                            reviewer_comments=comments,
+                            review_id=selected_review_id,
+                        )
+                        rev_mgr.update_review(updated_review)
+                        st.cache_data.clear()
+                        st.success(f"Review #{selected_review_id} updated.")
+                    except Exception as exc:
+                        st.error(f"Review update failed: {exc}")
     else:
         st.info("No reviews available to edit.")
 

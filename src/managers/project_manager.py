@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List
 
 from src.entities.project import Project, ProjectAssignment
@@ -167,12 +168,14 @@ class ProjectManager(BaseManager):
                    p.project_code,
                    p.project_name,
                    p.status,
+                   p.start_date,
+                   p.end_date,
                    MAX(ea.allocation_pct) AS allocation_pct,
                    MAX(ea.is_active) AS is_active
             FROM {self.oltp('EmployeeAssignments')} ea
             JOIN {self.oltp('Projects')} p ON ea.project_id = p.project_id
             WHERE ea.employee_id = %s
-            GROUP BY p.project_id, p.project_code, p.project_name, p.status
+            GROUP BY p.project_id, p.project_code, p.project_name, p.status, p.start_date, p.end_date
             ORDER BY is_active DESC, p.project_code ASC
         """
         return self.db.execute_query(sql, (eid,))
@@ -189,8 +192,50 @@ class ProjectManager(BaseManager):
             )
 
     def assign_employee(self, assignment: ProjectAssignment) -> int:
-        """Assign an employee to a project while enforcing <= 100% active total allocation."""
+        """Assign an employee to a project while enforcing project date bounds and <= 100% active allocation."""
         with self.tx.atomic() as (_, cursor):
+            proj_sql = self.db._adapt_sql(
+                f"SELECT start_date, end_date FROM {self.oltp('Projects')} WHERE project_id = %s"
+            )
+            cursor.execute(proj_sql, (assignment.project_id,))
+            proj_row = cursor.fetchone()
+            if not proj_row:
+                raise ValueError(f"Project #{assignment.project_id} does not exist.")
+
+            raw_start = proj_row["start_date"] if isinstance(proj_row, dict) else proj_row[0]
+            raw_end = proj_row["end_date"] if isinstance(proj_row, dict) else proj_row[1]
+            if not raw_start:
+                raise ValueError(f"Project #{assignment.project_id} has no valid start date.")
+
+            proj_start = raw_start if isinstance(raw_start, date) else date.fromisoformat(str(raw_start)[:10])
+            proj_end = (
+                (raw_end if isinstance(raw_end, date) else date.fromisoformat(str(raw_end)[:10]))
+                if raw_end
+                else None
+            )
+
+            if assignment.start_date < proj_start:
+                raise ValueError(
+                    f"Assignment date ({assignment.start_date}) cannot be earlier than "
+                    f"Project Start Date ({proj_start})."
+                )
+            if proj_end is not None and assignment.start_date > proj_end:
+                raise ValueError(
+                    f"Assignment date ({assignment.start_date}) cannot be later than "
+                    f"Project End Date ({proj_end})."
+                )
+            if assignment.end_date is not None:
+                if assignment.end_date < proj_start:
+                    raise ValueError(
+                        f"Assignment end date ({assignment.end_date}) cannot be earlier than "
+                        f"Project Start Date ({proj_start})."
+                    )
+                if proj_end is not None and assignment.end_date > proj_end:
+                    raise ValueError(
+                        f"Assignment end date ({assignment.end_date}) cannot be later than "
+                        f"Project End Date ({proj_end})."
+                    )
+
             if assignment.is_active:
                 check_sql = self.db._adapt_sql(
                     f"""

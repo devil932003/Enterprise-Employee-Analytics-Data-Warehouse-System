@@ -237,3 +237,183 @@ def test_project_edit_date_validation_and_employee_project_filtering(seeded_db: 
         PerformanceReview("EMP-000060", p1, date(2025, 6, 15), "2025-H1", 4.2, 4, 85.0)
     )
     assert rid > 0
+
+
+def test_assignment_and_review_project_date_bounds(seeded_db: DatabaseConnection) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    rev_mgr = ReviewManager(seeded_db)
+
+    emp_mgr.create_employee(
+        Employee(
+            employee_id="EMP-000070",
+            first_name="Karan",
+            last_name="Malhotra",
+            email="karan.malhotra@enterprise-hr.com",
+            gender="Male",
+            age=29,
+            department="Research & Development",
+            job_role="Research Scientist",
+            job_level=2,
+            salary=92000.0,
+            hire_date=date(2023, 1, 1),
+        )
+    )
+
+    pid = proj_mgr.create_project(
+        Project(
+            "PRJ-250",
+            "Bounded Project",
+            "Research & Development",
+            "Data",
+            date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+        )
+    )
+
+    # Assignment before project start_date -> rejected
+    with pytest.raises(ValueError, match="cannot be earlier than Project Start Date"):
+        proj_mgr.assign_employee(ProjectAssignment("EMP-000070", pid, 50.0, date(2025, 12, 31)))
+
+    # Assignment after project end_date -> rejected
+    with pytest.raises(ValueError, match="cannot be later than Project End Date"):
+        proj_mgr.assign_employee(ProjectAssignment("EMP-000070", pid, 50.0, date(2027, 1, 1)))
+
+    # Assignment on exact boundary start_date -> accepted
+    aid = proj_mgr.assign_employee(ProjectAssignment("EMP-000070", pid, 50.0, date(2026, 1, 1)))
+    assert aid > 0
+
+    # Review before project start_date -> rejected
+    with pytest.raises(ValueError, match="cannot be earlier than Project Start Date"):
+        rev_mgr.submit_review(
+            PerformanceReview("EMP-000070", pid, date(2025, 12, 31), "2026-H1", 4.0, 4, 85.0)
+        )
+
+    # Review after project end_date -> rejected
+    with pytest.raises(ValueError, match="cannot be later than Project End Date"):
+        rev_mgr.submit_review(
+            PerformanceReview("EMP-000070", pid, date(2027, 1, 1), "2026-H2", 4.0, 4, 85.0)
+        )
+
+    # Review on exact boundary end_date -> accepted
+    rev = PerformanceReview("EMP-000070", pid, date(2026, 12, 31), "2026-H2", 4.3, 4, 88.0)
+    rid = rev_mgr.submit_review(rev)
+    assert rid > 0
+
+    # Edit review to invalid date -> rejected
+    rev.review_date = date(2027, 1, 5)
+    with pytest.raises(ValueError, match="cannot be later than Project End Date"):
+        rev_mgr.update_review(rev)
+
+    # Edit review to valid date within bounds -> accepted
+    rev.review_date = date(2026, 6, 15)
+    assert rev_mgr.update_review(rev) == rid
+
+
+def test_auto_generated_employee_id_onboarding_and_compatibility(seeded_db: DatabaseConnection) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    rev_mgr = ReviewManager(seeded_db)
+
+    # 1. Existing employee preserved
+    emp_mgr.create_employee(
+        Employee(
+            employee_id="EMP-000100",
+            first_name="Existing",
+            last_name="Staff",
+            email="existing.staff@enterprise-hr.com",
+            gender="Female",
+            age=35,
+            department="Research & Development",
+            job_role="Research Scientist",
+            job_level=4,
+            salary=130000.0,
+            hire_date=date(2020, 1, 10),
+        )
+    )
+
+    # 2. Auto-generated IDs start above max existing suffix (EMP-000101, EMP-000102)
+    e1 = Employee(
+        first_name="Ananya",
+        last_name="Rao",
+        email="ananya.rao@enterprise-hr.com",
+        gender="Female",
+        age=28,
+        department="Research & Development",
+        job_role="Research Scientist",
+        job_level=2,
+        salary=90000.0,
+        hire_date=date(2025, 1, 15),
+    )
+    e2 = Employee(
+        first_name="Vikram",
+        last_name="Joshi",
+        email="vikram.joshi@enterprise-hr.com",
+        gender="Male",
+        age=30,
+        department="Research & Development",
+        job_role="Research Scientist",
+        job_level=3,
+        salary=105000.0,
+        hire_date=date(2025, 2, 1),
+    )
+
+    id1 = emp_mgr.create_employee(e1)
+    id2 = emp_mgr.create_employee(e2)
+    assert id1 == "EMP-000101"
+    assert id2 == "EMP-000102"
+    assert e1.employee_id == "EMP-000101"
+    assert e2.employee_id == "EMP-000102"
+
+    # Existing employee record remains untouched
+    existing = emp_mgr.get_employee("EMP-000100")
+    assert existing is not None
+    assert existing["employee_name"] == "Existing Staff"
+
+    # 3. Transaction rollback on duplicate email failure
+    dup_emp = Employee(
+        first_name="Duplicate",
+        last_name="Email",
+        email="ananya.rao@enterprise-hr.com",
+        gender="Female",
+        age=26,
+        department="Research & Development",
+        job_role="Research Scientist",
+        job_level=1,
+        salary=70000.0,
+        hire_date=date(2025, 3, 1),
+    )
+    with pytest.raises(Exception):
+        emp_mgr.create_employee(dup_emp)
+    assert dup_emp.employee_id is None
+    assert emp_mgr.count_employees() == 3
+
+    # 4. Downstream compatibility: assignments, reviews, SCD2, and analytics
+    pid = proj_mgr.create_project(
+        Project("PRJ-301", "Auto ID Validation", "Research & Development", "Data", date(2025, 1, 1))
+    )
+    proj_mgr.assign_employee(ProjectAssignment(id1, pid, 50.0, date(2025, 2, 1)))
+    rev_mgr.submit_review(
+        PerformanceReview(id1, pid, date(2025, 12, 15), "2025-H2", 4.7, 5, 92.0)
+    )
+    ranked = AnalyticsManager(seeded_db).get_top_performers_by_department(
+        department="Research & Development", top_n=5
+    )
+    assert any(r["employee_id"] == id1 for r in ranked)
+
+    changed = emp_mgr.update_employee_with_scd2(
+        employee_id=id1,
+        salary=98000.0,
+        effective_date=date(2025, 7, 1),
+        change_reason="Mid-year Promotion",
+    )
+    assert changed is True
+    history = emp_mgr.get_employee_history(id1)
+    assert len(history) == 2
+    assert [int(h["is_current"]) for h in history] == [0, 1]
+
+    am = AnalyticsManager(seeded_db)
+    assert am.get_executive_kpis()["total_employees"] >= 3
+    assert len(am.get_yoy_performance_trends()) >= 1
+    assert len(am.get_department_performance_comparison()) >= 1
+    assert len(am.get_attrition_trends()) >= 1

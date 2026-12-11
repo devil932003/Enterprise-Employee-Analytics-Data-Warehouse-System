@@ -35,10 +35,42 @@ def test_employee_creation_and_methods() -> None:
     assert emp.job_level == 3
 
 
+def test_employee_optional_id_for_auto_onboarding() -> None:
+    emp = Employee(
+        first_name="Aarav",
+        last_name="Mehta",
+        email="aarav.mehta@enterprise-hr.com",
+        gender="Male",
+        age=27,
+        department="Research & Development",
+        job_role="Research Scientist",
+        job_level=2,
+        salary=82000.0,
+        hire_date=date(2025, 1, 15),
+    )
+    assert emp.employee_id is None
+    assert "PENDING" in str(emp)
+
+
 def test_employee_invalid_inputs() -> None:
     with pytest.raises(ValueError):
         Employee(
             employee_id="BAD_ID",
+            first_name="A",
+            last_name="B",
+            email="a@b.com",
+            gender="Male",
+            age=30,
+            department="Sales",
+            job_role="Sales Executive",
+            job_level=1,
+            salary=50000.0,
+            hire_date=date(2024, 1, 1),
+        )
+
+    with pytest.raises(ValueError):
+        Employee(
+            employee_id="",
             first_name="A",
             last_name="B",
             email="a@b.com",

@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS Employees (
     updated_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS EmployeeIdSequence (
+    seq_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS Projects (
     project_id          INTEGER PRIMARY KEY AUTOINCREMENT,
     project_code        TEXT NOT NULL UNIQUE,
@@ -281,10 +286,11 @@ CREATE INDEX IF NOT EXISTS idx_sqlite_fact_dept ON Fact_PerformanceReviews(depar
 """
 
 
-def _execute_mysql_script(cfg, sql_path: Path) -> None:
+def _execute_mysql_script(db: DatabaseConnection, sql_path: Path) -> None:
     """Execute a MySQL DDL/procedure file handling DELIMITER changes."""
     import mysql.connector
 
+    cfg = db.config.db
     conn = mysql.connector.connect(host=cfg.host, port=cfg.port, user=cfg.user, password=cfg.password)
     cursor = conn.cursor()
     delimiter = ";"
@@ -313,10 +319,10 @@ def _execute_mysql_script(cfg, sql_path: Path) -> None:
 
 
 def initialize_database(db: Optional[DatabaseConnection] = None) -> None:
-    settings = db.config if db is not None else get_settings()
+    db = db or DatabaseConnection()
+    settings = get_settings()
 
-    if settings.db.backend == "sqlite":
-        db = db or DatabaseConnection(settings)
+    if db.backend == "sqlite":
         conn = db.get_connection()
         try:
             conn.executescript(SQLITE_SCHEMA_DDL)
@@ -335,7 +341,8 @@ def initialize_database(db: Optional[DatabaseConnection] = None) -> None:
         "06_stored_procedures.sql",
         "07_indexes_and_constraints.sql",
     ):
-        _execute_mysql_script(settings.db, sql_dir / fname)
+        _execute_mysql_script(db, sql_dir / fname)
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Initialize OLTP, Staging, and Data Warehouse schemas.")
