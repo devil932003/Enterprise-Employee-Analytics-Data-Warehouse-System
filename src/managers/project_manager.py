@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from src.entities.project import Project, ProjectAssignment
 from src.managers.base_manager import BaseManager
@@ -12,40 +12,6 @@ from src.utils.validators import validate_employee_id, validate_project_dates
 
 class ProjectManager(BaseManager):
     """Manages Projects and EmployeeAssignments in OLTP and Dim_Project in DW."""
-
-    def _ensure_no_project_date_overlap(
-        self,
-        cursor: Any,
-        project: Project,
-        department_id: int,
-        exclude_project_id: int | None = None,
-    ) -> None:
-        overlap_sql = f"""
-            SELECT project_id
-            FROM {self.oltp('Projects')}
-            WHERE department_id = %s
-              AND project_name = %s
-              AND start_date <= COALESCE(%s, '9999-12-31')
-              AND (end_date IS NULL OR end_date >= %s)
-        """
-        params: tuple[Any, ...] = (
-            department_id,
-            project.project_name,
-            project.end_date.isoformat() if project.end_date else None,
-            project.start_date.isoformat(),
-        )
-        if exclude_project_id is not None:
-            overlap_sql += " AND project_id <> %s"
-            params += (exclude_project_id,)
-
-        cursor.execute(self.db._adapt_sql(overlap_sql), params)
-        existing = cursor.fetchone()
-        if existing:
-            existing_id = existing["project_id"] if isinstance(existing, dict) else existing[0]
-            raise ValueError(
-                f"Project '{project.project_name}' in department '{project.department}' "
-                f"overlaps dates with existing project #{existing_id}."
-            )
 
     def create_project(self, project: Project) -> int:
         validate_project_dates(project.start_date, project.end_date)
@@ -58,7 +24,6 @@ class ProjectManager(BaseManager):
             if not dept_row:
                 raise ValueError(f"Department '{project.department}' not found.")
             dept_id = int(dept_row["department_id"] if isinstance(dept_row, dict) else dept_row[0])
-            self._ensure_no_project_date_overlap(cursor, project, dept_id)
 
             ins_sql = self.db._adapt_sql(
                 f"""
@@ -138,9 +103,6 @@ class ProjectManager(BaseManager):
             if not dept_row:
                 raise ValueError(f"Department '{project.department}' not found.")
             dept_id = int(dept_row["department_id"] if isinstance(dept_row, dict) else dept_row[0])
-            self._ensure_no_project_date_overlap(
-                cursor, project, dept_id, exclude_project_id=int(project.project_id)
-            )
 
             upd_oltp = self.db._adapt_sql(
                 f"""
@@ -197,6 +159,57 @@ class ProjectManager(BaseManager):
                     project.project_id,
                 ),
             )
+
+    def get_employee_bandwidth(self, employee_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch an employee's profile, current active allocation %, available bandwidth %, and active projects."""
+        eid = validate_employee_id(employee_id)
+        emp_sql = f"""
+            SELECT e.employee_id,
+                   e.employee_name,
+                   d.department_name AS department,
+                   jr.role_name AS job_role,
+                   es.status_name AS status
+            FROM {self.oltp('Employees')} e
+            JOIN {self.oltp('Departments')} d ON e.department_id = d.department_id
+            JOIN {self.oltp('JobRoles')} jr ON e.role_id = jr.role_id
+            JOIN {self.oltp('EmployeeStatus')} es ON e.status_id = es.status_id
+            WHERE e.employee_id = %s
+        """
+        emp_rows = self.db.execute_query(emp_sql, (eid,))
+        if not emp_rows:
+            return None
+
+        emp = emp_rows[0]
+        active_sql = f"""
+            SELECT p.project_id,
+                   p.project_code,
+                   p.project_name,
+                   ea.role_on_project,
+                   ea.allocation_pct,
+                   ea.start_date,
+                   ea.end_date
+            FROM {self.oltp('EmployeeAssignments')} ea
+            JOIN {self.oltp('Projects')} p ON ea.project_id = p.project_id
+            WHERE ea.employee_id = %s AND ea.is_active = 1
+            ORDER BY ea.allocation_pct DESC, p.project_code ASC
+        """
+        active_assignments = self.db.execute_query(active_sql, (eid,))
+        allocated_pct = round(
+            sum(float(a["allocation_pct"]) for a in active_assignments), 2
+        )
+        available_pct = round(max(0.0, 100.0 - allocated_pct), 2)
+
+        return {
+            "employee_id": emp["employee_id"],
+            "employee_name": emp["employee_name"],
+            "department": emp["department"],
+            "job_role": emp["job_role"],
+            "status": emp["status"],
+            "allocated_pct": allocated_pct,
+            "available_pct": available_pct,
+            "active_projects_count": len(active_assignments),
+            "active_assignments": active_assignments,
+        }
 
     def get_employee_assigned_projects(self, employee_id: str) -> List[Dict[str, Any]]:
         """Fetch only the projects assigned to the given employee via parameterized SQL."""

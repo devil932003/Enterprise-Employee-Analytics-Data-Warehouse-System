@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 import pandas as pd
 import streamlit as st
@@ -11,6 +11,7 @@ import streamlit as st
 from src.database.db_manager import DatabaseConnection
 from src.entities.project import Project, ProjectAssignment
 from src.managers.project_manager import ProjectManager
+from src.utils.validators import validate_employee_id
 
 st.set_page_config(page_title="Project Management", page_icon="📁", layout="wide")
 st.title("Project Management & Resource Allocation")
@@ -145,11 +146,7 @@ with tab_port:
                     except Exception as exc:
                         st.error(f"Error updating project: {exc}")
 
-    heading_col, refresh_col = st.columns([6, 1])
-    heading_col.subheader("Enterprise Projects")
-    if refresh_col.button("Refresh", key="refresh_enterprise_projects"):
-        st.rerun()
-
+    st.subheader("Enterprise Projects")
     if projects:
         st.dataframe(pd.DataFrame(projects), use_container_width=True, hide_index=True)
 
@@ -160,11 +157,19 @@ with tab_assign:
         st.info("Create a project first before assigning employees.")
     else:
         proj_by_label = {f"{p['project_code']} — {p['project_name']}": p for p in projects}
-        selected_proj_label = st.selectbox(
+        top_c1, top_c2 = st.columns(2)
+        selected_proj_label = top_c1.selectbox(
             "Project*",
             list(proj_by_label.keys()),
             key="assign_proj_select",
         )
+        raw_emp_id = top_c2.text_input(
+            "Employee ID*",
+            placeholder="Enter Employee ID (e.g. EMP-000001)",
+            key="assign_emp_id_input",
+        )
+        normalized_emp_id = raw_emp_id.strip().upper()
+
         sel_proj = proj_by_label[selected_proj_label]
         sel_pid = int(sel_proj["project_id"])
         proj_start = _parse_date(sel_proj.get("start_date"))
@@ -177,24 +182,137 @@ with tab_assign:
                 f"Project Duration: **{proj_start.isoformat()}** to "
                 f"**{proj_end.isoformat() if proj_end else 'Ongoing'}**"
             )
+
+            # Live Employee Bandwidth Lookup
+            bandwidth_info: Optional[Dict[str, Any]] = None
+            emp_valid_for_submit = False
+
+            if not normalized_emp_id:
+                st.info("Enter an Employee ID above (and press Enter) to view their current bandwidth before assigning.")
+            else:
+                try:
+                    validated_emp_id = validate_employee_id(normalized_emp_id)
+                    bandwidth_info = mgr.get_employee_bandwidth(validated_emp_id)
+                    if bandwidth_info is None:
+                        st.error(f"Employee '{validated_emp_id}' does not exist.")
+                    else:
+                        emp_valid_for_submit = True
+                        allocated_pct = float(bandwidth_info["allocated_pct"])
+                        available_pct = float(bandwidth_info["available_pct"])
+                        emp_status = str(bandwidth_info["status"])
+
+                        st.markdown(
+                            f"**{bandwidth_info['employee_name']}** (`{bandwidth_info['employee_id']}`) — "
+                            f"{bandwidth_info['job_role']} | {bandwidth_info['department']} | "
+                            f"Status: **{emp_status}**"
+                        )
+
+                        m1, m2, m3 = st.columns(3)
+                        m1.metric("Current Active Allocation", f"{allocated_pct:.1f}%")
+                        m2.metric("Available Bandwidth", f"{available_pct:.1f}%")
+                        m3.metric("Active Projects", f"{bandwidth_info['active_projects_count']}")
+
+                        st.progress(
+                            min(1.0, max(0.0, allocated_pct / 100.0)),
+                            text=f"Capacity Used: {allocated_pct:.1f}% | Free Bandwidth: {available_pct:.1f}%",
+                        )
+
+                        if emp_status not in ("Active", "On Leave"):
+                            st.warning(
+                                f"Note: {bandwidth_info['employee_name']} currently has status '{emp_status}'."
+                            )
+
+                        active_list = bandwidth_info["active_assignments"]
+                        if active_list:
+                            already_on_selected = any(
+                                int(a["project_id"]) == sel_pid for a in active_list
+                            )
+                            if already_on_selected:
+                                st.warning(
+                                    f"{bandwidth_info['employee_id']} already has an active assignment on "
+                                    f"**{sel_proj['project_code']} — {sel_proj['project_name']}**."
+                                )
+                            with st.expander("View Current Active Project Allocations", expanded=False):
+                                st.dataframe(
+                                    pd.DataFrame(active_list)[
+                                        [
+                                            "project_code",
+                                            "project_name",
+                                            "role_on_project",
+                                            "allocation_pct",
+                                            "start_date",
+                                            "end_date",
+                                        ]
+                                    ],
+                                    use_container_width=True,
+                                    hide_index=True,
+                                )
+
+                        if available_pct <= 0:
+                            st.warning(
+                                f"{bandwidth_info['employee_id']} is at 100% active capacity (0% free bandwidth). "
+                                "Active assignments will be rejected unless saved as inactive."
+                            )
+                except ValueError as exc:
+                    st.error(str(exc))
+
             default_assign_dt = _clamp_date(date.today(), proj_start, proj_end)
-            picker_min_date = min(date(2023, 1, 1), proj_start)
+
+            # Dynamically adjust slider bounds/defaults to match available bandwidth
+            avail_int = int(bandwidth_info["available_pct"]) if bandwidth_info is not None else 100
+            if avail_int >= 5:
+                slider_max = min(100, avail_int)
+                slider_default = min(50, slider_max)
+            elif avail_int >= 1:
+                slider_max = avail_int
+                slider_default = avail_int
+            else:
+                # When 0% bandwidth remains, keep slider valid in case user unchecks 'Active Assignment'
+                slider_max = 100
+                slider_default = 50
 
             with st.form("assign_emp_form"):
                 c1, c2 = st.columns(2)
-                emp_id = c1.text_input("Employee ID*", placeholder="EMP-000001")
-                alloc_pct = c2.slider("Allocation %", min_value=5, max_value=100, value=50, step=5)
                 role_on_proj = c1.text_input("Role on Project", value="Contributor")
+                step_val = 5 if (slider_max >= 10 and slider_max % 5 == 0) else 1
+                min_val = 5 if (step_val == 5 and slider_max >= 5) else 1
+                default_val = max(min_val, (slider_default // step_val) * step_val)
+
+                if slider_max == min_val:
+                    alloc_pct = int(
+                        c2.number_input(
+                            "Allocation %",
+                            min_value=min_val,
+                            max_value=slider_max,
+                            value=min_val,
+                            step=1,
+                            key=f"assign_alloc_fixed_{normalized_emp_id}_{slider_max}",
+                        )
+                    )
+                else:
+                    alloc_pct = c2.slider(
+                        "Allocation %",
+                        min_value=min_val,
+                        max_value=slider_max,
+                        value=min(default_val, slider_max),
+                        step=step_val,
+                        key=f"assign_alloc_slider_{normalized_emp_id}_{slider_max}",
+                    )
+
+                is_active = c1.checkbox("Active Assignment", value=(avail_int > 0))
                 start_dt = c2.date_input(
                     "Start Date*",
                     value=default_assign_dt,
-                    min_value=picker_min_date,
+                    min_value=proj_start,
                     max_value=proj_end,
                     key=f"assign_start_date_{sel_pid}",
                 )
-                is_active = c1.checkbox("Active Assignment", value=True)
 
-                if st.form_submit_button("Assign Employee", type="primary"):
+                if st.form_submit_button(
+                    "Assign Employee",
+                    type="primary",
+                    disabled=not emp_valid_for_submit,
+                ):
                     if start_dt < proj_start or (proj_end is not None and start_dt > proj_end):
                         st.error(
                             f"Assignment Start Date ({start_dt}) must be between "
@@ -203,7 +321,7 @@ with tab_assign:
                     else:
                         try:
                             assignment = ProjectAssignment(
-                                employee_id=emp_id,
+                                employee_id=normalized_emp_id,
                                 project_id=sel_pid,
                                 allocation_pct=float(alloc_pct),
                                 start_date=start_dt,
@@ -211,9 +329,16 @@ with tab_assign:
                                 is_active=is_active,
                             )
                             aid = mgr.assign_employee(assignment)
-                            st.success(f"Assignment #{aid} saved successfully.")
+                            st.session_state["assign_flash_success"] = (
+                                f"Assignment #{aid} saved successfully for {normalized_emp_id} "
+                                f"({alloc_pct}% on {sel_proj['project_code']})."
+                            )
+                            st.rerun()
                         except Exception as exc:
                             st.error(f"Assignment rejected: {exc}")
+
+            if "assign_flash_success" in st.session_state:
+                st.success(st.session_state.pop("assign_flash_success"))
 
 with tab_team:
     st.subheader("View Project Team")
