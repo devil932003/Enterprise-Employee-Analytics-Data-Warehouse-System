@@ -71,7 +71,7 @@ def main() -> None:
     with col_a:
         st.markdown(
             """
-            **Operational Layer (3NF OLTP)**
+            **Operational Layer (OLTP)**
             - Normalized `Employees`, `Departments`, `JobRoles`, `Projects`, `EmployeeAssignments`, `PerformanceReviews`
             - Enforces referential integrity, unique business keys, and `<= 100%` project allocation limits
             - Parameterized SQL via OOP Manager classes and Singleton `DatabaseConnection`
