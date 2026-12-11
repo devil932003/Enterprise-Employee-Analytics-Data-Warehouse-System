@@ -109,6 +109,70 @@ def test_project_over_allocation_and_duplicate_review_prevention(seeded_db: Data
         )
 
 
+def test_same_name_projects_cannot_overlap_in_same_department(seeded_db: DatabaseConnection) -> None:
+    proj_mgr = ProjectManager(seeded_db)
+    project_name = "Global Onboarding Automation Phase 2"
+    department = "Research & Development"
+
+    original_id = proj_mgr.create_project(
+        Project(
+            "PRJ-OVERLAP-1",
+            project_name,
+            department,
+            "Operations",
+            date(2024, 3, 15),
+            end_date=date(2025, 2, 7),
+        )
+    )
+
+    with pytest.raises(ValueError, match=f"overlaps dates with existing project #{original_id}"):
+        proj_mgr.create_project(
+            Project(
+                "PRJ-OVERLAP-2",
+                project_name,
+                department,
+                "Operations",
+                date(2024, 12, 5),
+                end_date=date(2025, 1, 17),
+            )
+        )
+
+    after_original_id = proj_mgr.create_project(
+        Project(
+            "PRJ-OVERLAP-3",
+            project_name,
+            department,
+            "Operations",
+            date(2025, 2, 8),
+            end_date=date(2025, 3, 1),
+        )
+    )
+    proj_mgr.update_project(
+        Project(
+            "PRJ-OVERLAP-3",
+            project_name,
+            department,
+            "Operations",
+            date(2025, 2, 8),
+            end_date=date(2025, 3, 1),
+            project_id=after_original_id,
+        )
+    )
+
+    with pytest.raises(ValueError, match=f"overlaps dates with existing project #{original_id}"):
+        proj_mgr.update_project(
+            Project(
+                "PRJ-OVERLAP-3",
+                project_name,
+                department,
+                "Operations",
+                date(2025, 1, 15),
+                end_date=date(2025, 2, 20),
+                project_id=after_original_id,
+            )
+        )
+
+
 def test_review_edit_updates_warehouse_and_department_rank(seeded_db: DatabaseConnection) -> None:
     emp_mgr = EmployeeManager(seeded_db)
     proj_mgr = ProjectManager(seeded_db)
@@ -289,24 +353,18 @@ def test_assignment_and_review_project_date_bounds(seeded_db: DatabaseConnection
             PerformanceReview("EMP-000070", pid, date(2025, 12, 31), "2026-H1", 4.0, 4, 85.0)
         )
 
-    # Review after project end_date -> rejected
-    with pytest.raises(ValueError, match="cannot be later than Project End Date"):
-        rev_mgr.submit_review(
-            PerformanceReview("EMP-000070", pid, date(2027, 1, 1), "2026-H2", 4.0, 4, 85.0)
-        )
-
-    # Review on exact boundary end_date -> accepted
-    rev = PerformanceReview("EMP-000070", pid, date(2026, 12, 31), "2026-H2", 4.3, 4, 88.0)
+    # Reviews after project end_date are allowed.
+    rev = PerformanceReview("EMP-000070", pid, date(2027, 1, 1), "2026-H2", 4.3, 4, 88.0)
     rid = rev_mgr.submit_review(rev)
     assert rid > 0
 
-    # Edit review to invalid date -> rejected
-    rev.review_date = date(2027, 1, 5)
-    with pytest.raises(ValueError, match="cannot be later than Project End Date"):
+    # Review edits still reject dates before the project starts.
+    rev.review_date = date(2025, 12, 31)
+    with pytest.raises(ValueError, match="cannot be earlier than Project Start Date"):
         rev_mgr.update_review(rev)
 
-    # Edit review to valid date within bounds -> accepted
-    rev.review_date = date(2026, 6, 15)
+    # Review edits also allow dates after the project ends.
+    rev.review_date = date(2027, 1, 5)
     assert rev_mgr.update_review(rev) == rid
 
 

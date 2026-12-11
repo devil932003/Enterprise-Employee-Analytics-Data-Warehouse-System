@@ -145,7 +145,11 @@ with tab_port:
                     except Exception as exc:
                         st.error(f"Error updating project: {exc}")
 
-    st.subheader("Enterprise Projects")
+    heading_col, refresh_col = st.columns([6, 1])
+    heading_col.subheader("Enterprise Projects")
+    if refresh_col.button("Refresh", key="refresh_enterprise_projects"):
+        st.rerun()
+
     if projects:
         st.dataframe(pd.DataFrame(projects), use_container_width=True, hide_index=True)
 
@@ -174,6 +178,7 @@ with tab_assign:
                 f"**{proj_end.isoformat() if proj_end else 'Ongoing'}**"
             )
             default_assign_dt = _clamp_date(date.today(), proj_start, proj_end)
+            picker_min_date = min(date(2023, 1, 1), proj_start)
 
             with st.form("assign_emp_form"):
                 c1, c2 = st.columns(2)
@@ -183,7 +188,7 @@ with tab_assign:
                 start_dt = c2.date_input(
                     "Start Date*",
                     value=default_assign_dt,
-                    min_value=proj_start,
+                    min_value=picker_min_date,
                     max_value=proj_end,
                     key=f"assign_start_date_{sel_pid}",
                 )

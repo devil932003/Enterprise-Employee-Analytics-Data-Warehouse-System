@@ -13,6 +13,40 @@ from src.utils.validators import validate_employee_id, validate_project_dates
 class ProjectManager(BaseManager):
     """Manages Projects and EmployeeAssignments in OLTP and Dim_Project in DW."""
 
+    def _ensure_no_project_date_overlap(
+        self,
+        cursor: Any,
+        project: Project,
+        department_id: int,
+        exclude_project_id: int | None = None,
+    ) -> None:
+        overlap_sql = f"""
+            SELECT project_id
+            FROM {self.oltp('Projects')}
+            WHERE department_id = %s
+              AND project_name = %s
+              AND start_date <= COALESCE(%s, '9999-12-31')
+              AND (end_date IS NULL OR end_date >= %s)
+        """
+        params: tuple[Any, ...] = (
+            department_id,
+            project.project_name,
+            project.end_date.isoformat() if project.end_date else None,
+            project.start_date.isoformat(),
+        )
+        if exclude_project_id is not None:
+            overlap_sql += " AND project_id <> %s"
+            params += (exclude_project_id,)
+
+        cursor.execute(self.db._adapt_sql(overlap_sql), params)
+        existing = cursor.fetchone()
+        if existing:
+            existing_id = existing["project_id"] if isinstance(existing, dict) else existing[0]
+            raise ValueError(
+                f"Project '{project.project_name}' in department '{project.department}' "
+                f"overlaps dates with existing project #{existing_id}."
+            )
+
     def create_project(self, project: Project) -> int:
         validate_project_dates(project.start_date, project.end_date)
         with self.tx.atomic() as (_, cursor):
@@ -24,6 +58,7 @@ class ProjectManager(BaseManager):
             if not dept_row:
                 raise ValueError(f"Department '{project.department}' not found.")
             dept_id = int(dept_row["department_id"] if isinstance(dept_row, dict) else dept_row[0])
+            self._ensure_no_project_date_overlap(cursor, project, dept_id)
 
             ins_sql = self.db._adapt_sql(
                 f"""
@@ -103,6 +138,9 @@ class ProjectManager(BaseManager):
             if not dept_row:
                 raise ValueError(f"Department '{project.department}' not found.")
             dept_id = int(dept_row["department_id"] if isinstance(dept_row, dict) else dept_row[0])
+            self._ensure_no_project_date_overlap(
+                cursor, project, dept_id, exclude_project_id=int(project.project_id)
+            )
 
             upd_oltp = self.db._adapt_sql(
                 f"""
