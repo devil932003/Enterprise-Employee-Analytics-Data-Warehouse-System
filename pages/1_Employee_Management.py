@@ -10,8 +10,10 @@ import streamlit as st
 from src.database.db_manager import DatabaseConnection
 from src.entities.employee import Employee
 from src.managers.employee_manager import EmployeeManager
+from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(page_title="Employee Management", page_icon="👥", layout="wide")
+render_navbar()
 st.title("Employee Management & SCD Type 2 History")
 
 
@@ -30,7 +32,7 @@ with tab_dir:
     c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
     search_term = c1.text_input("Search by ID, Name, or Email", placeholder="e.g. EMP-000001")
     dept_filter = c2.selectbox("Department", ["All", "Research & Development", "Sales", "Human Resources"])
-    status_filter = c3.selectbox("Status", ["All", "Active", "On Leave", "Resigned", "Terminated"])
+    status_filter = c3.selectbox("Status", ["All", "Active", "Resigned", "Terminated"])
     page_size = c4.selectbox("Rows per page", [25, 50, 100], index=0)
 
     total_rows = mgr.count_employees(search_term, dept_filter, status_filter)
@@ -63,7 +65,6 @@ with tab_add:
         salary = col3.number_input("Annual Salary ($)", min_value=20000.0, max_value=500000.0, value=85000.0, step=1000.0)
 
         hire_date = col1.date_input("Hire Date", value=date.today())
-        status = col2.selectbox("Status", ["Active", "On Leave"])
 
         submitted = st.form_submit_button("Onboard Employee", type="primary")
         if submitted:
@@ -79,9 +80,9 @@ with tab_add:
                     job_level=int(job_level),
                     salary=float(salary),
                     hire_date=hire_date,
-                    status=status,
                 )
                 created_id = mgr.create_employee(emp)
+                st.cache_data.clear()
                 st.success(f"Employee {created_id} onboarded to OLTP and initial SCD Type 2 record created in Data Warehouse.")
             except Exception as exc:
                 st.error(f"Could not onboard employee: {exc}")
@@ -110,7 +111,7 @@ with tab_upd:
             new_level = c3.number_input("New Job Level", min_value=1, max_value=10, value=int(emp_data["job_level"]))
 
             new_salary = c1.number_input("New Annual Salary ($)", min_value=20000.0, value=float(emp_data["salary"]), step=1000.0)
-            statuses = ["Active", "On Leave", "Resigned", "Terminated"]
+            statuses = ["Active", "Resigned", "Terminated"]
             st_idx = statuses.index(emp_data["status"]) if emp_data["status"] in statuses else 0
             new_status = c2.selectbox("New Status", statuses, index=st_idx)
             eff_date = c3.date_input("Effective Date", value=date.today())
@@ -129,6 +130,7 @@ with tab_upd:
                         change_reason=reason,
                     )
                     if changed:
+                        st.cache_data.clear()
                         st.success("OLTP updated and new SCD Type 2 version created in Dim_Employee without overwriting history.")
                     else:
                         st.info("No tracked attributes changed; no new SCD2 version created.")
@@ -149,3 +151,4 @@ with tab_hist:
                 st.info("No warehouse history found for this Employee ID.")
         except Exception as exc:
             st.error(str(exc))
+render_footer()

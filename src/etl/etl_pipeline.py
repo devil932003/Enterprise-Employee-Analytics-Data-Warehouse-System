@@ -75,6 +75,10 @@ class ETLPipeline(BaseManager):
         batch_size: int = 5000,
     ) -> int:
         """Idempotently load OLTP tables from cleaned DataFrames."""
+        if "status" in emp_df.columns and emp_df["status"].eq("On Leave").any():
+            emp_df = emp_df.copy()
+            emp_df["status"] = emp_df["status"].replace({"On Leave": "Active"})
+
         # 1. Departments
         existing_depts = {
             r["department_name"]: int(r["department_id"])
@@ -101,7 +105,7 @@ class ETLPipeline(BaseManager):
             r["status_name"]: int(r["status_id"])
             for r in self.db.execute_query(f"SELECT status_id, status_name FROM {self.oltp('EmployeeStatus')}")
         }
-        for sid, sname, active in [(1, "Active", 1), (2, "On Leave", 1), (3, "Resigned", 0), (4, "Terminated", 0)]:
+        for sid, sname, active in [(1, "Active", 1), (3, "Resigned", 0), (4, "Terminated", 0)]:
             if sname not in existing_statuses:
                 self.db.execute_non_query(
                     f"INSERT INTO {self.oltp('EmployeeStatus')} (status_id, status_name, is_active_flag) VALUES (%s, %s, %s)",
@@ -394,6 +398,13 @@ class ETLPipeline(BaseManager):
         t0: datetime,
     ) -> ETLRunResult:
         """Clean source frames and load them through OLTP into the warehouse."""
+        if "status" in emp_raw.columns and emp_raw["status"].eq("On Leave").any():
+            emp_raw = emp_raw.copy()
+            emp_raw["status"] = emp_raw["status"].replace({"On Leave": "Active"})
+        if "status" in scd2_raw.columns and scd2_raw["status"].eq("On Leave").any():
+            scd2_raw = scd2_raw.copy()
+            scd2_raw["status"] = scd2_raw["status"].replace({"On Leave": "Active"})
+
         emp_df, emp_metrics = self.cleaner.clean_employees(emp_raw)
         scd2_df, scd2_metrics = self.cleaner.clean_scd2_history(scd2_raw)
         rev_df, rev_metrics = self.cleaner.clean_reviews(rev_raw)

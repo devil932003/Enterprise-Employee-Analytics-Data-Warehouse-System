@@ -7,6 +7,7 @@ import streamlit as st
 from config.settings import get_settings
 from src.database.db_manager import DatabaseConnection
 from src.managers.analytics_manager import AnalyticsManager
+from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(
     page_title="Enterprise HR Analytics & Data Warehouse",
@@ -29,6 +30,7 @@ def load_home_kpis() -> dict:
 
 def main() -> None:
     settings = get_settings()
+    render_navbar()
     st.title("Enterprise Employee Analytics & Data Warehouse System")
     st.caption(
         "Centralized OLTP Operations, SCD Type 2 History Tracking, and Star Schema OLAP Analytics"
@@ -71,7 +73,7 @@ def main() -> None:
     with col_a:
         st.markdown(
             """
-            **Operational Layer (3NF OLTP)**
+            **Operational Layer (OLTP)**
             - Normalized `Employees`, `Departments`, `JobRoles`, `Projects`, `EmployeeAssignments`, `PerformanceReviews`
             - Enforces referential integrity, unique business keys, and `<= 100%` project allocation limits
             - Parameterized SQL via OOP Manager classes and Singleton `DatabaseConnection`
@@ -86,6 +88,7 @@ def main() -> None:
             - `Dim_Department`, `Dim_Project`, and `Dim_Date` with surrogate keys
             """
         )
+    render_footer()
 
 
 if __name__ == "__main__":

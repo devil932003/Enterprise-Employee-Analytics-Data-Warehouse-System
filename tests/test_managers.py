@@ -1,6 +1,6 @@
 """Integration tests for Singleton DatabaseConnection and Manager business rules."""
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -109,6 +109,245 @@ def test_project_over_allocation_and_duplicate_review_prevention(seeded_db: Data
         )
 
 
+def test_same_name_projects_cannot_overlap_in_same_department(seeded_db: DatabaseConnection) -> None:
+    proj_mgr = ProjectManager(seeded_db)
+    project_name = "Global Onboarding Automation Phase 2"
+    department = "Research & Development"
+
+    original_id = proj_mgr.create_project(
+        Project(
+            "PRJ-OVERLAP-1",
+            project_name,
+            department,
+            "Operations",
+            date(2024, 3, 15),
+            end_date=date(2025, 2, 7),
+        )
+    )
+
+    with pytest.raises(ValueError, match=f"overlaps dates with existing project #{original_id}"):
+        proj_mgr.create_project(
+            Project(
+                "PRJ-OVERLAP-2",
+                project_name,
+                department,
+                "Operations",
+                date(2024, 12, 5),
+                end_date=date(2025, 1, 17),
+            )
+        )
+
+    after_original_id = proj_mgr.create_project(
+        Project(
+            "PRJ-OVERLAP-3",
+            project_name,
+            department,
+            "Operations",
+            date(2025, 2, 8),
+            end_date=date(2025, 3, 1),
+        )
+    )
+    proj_mgr.update_project(
+        Project(
+            "PRJ-OVERLAP-3",
+            project_name,
+            department,
+            "Operations",
+            date(2025, 2, 8),
+            end_date=date(2025, 3, 1),
+            project_id=after_original_id,
+        )
+    )
+
+    with pytest.raises(ValueError, match=f"overlaps dates with existing project #{original_id}"):
+        proj_mgr.update_project(
+            Project(
+                "PRJ-OVERLAP-3",
+                project_name,
+                department,
+                "Operations",
+                date(2025, 1, 15),
+                end_date=date(2025, 2, 20),
+                project_id=after_original_id,
+            )
+        )
+
+
+def test_non_active_employees_cannot_be_assigned_or_reviewed(seeded_db: DatabaseConnection) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    rev_mgr = ReviewManager(seeded_db)
+
+    emp_mgr.create_employee(
+        Employee(
+            employee_id="EMP-000080",
+            first_name="Asha",
+            last_name="Rao",
+            email="asha.rao@enterprise-hr.com",
+            gender="Female",
+            age=30,
+            department="Research & Development",
+            job_role="Research Scientist",
+            job_level=2,
+            salary=90000.0,
+            hire_date=date(2023, 1, 1),
+        )
+    )
+    project_id = proj_mgr.create_project(
+        Project(
+            "PRJ-080",
+            "Active Employee Status Test",
+            "Research & Development",
+            "Data",
+            date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+        )
+    )
+    proj_mgr.assign_employee(
+        ProjectAssignment("EMP-000080", project_id, 50.0, date(2026, 1, 15))
+    )
+    review = PerformanceReview(
+        "EMP-000080", project_id, date(2026, 6, 15), "2026-H1", 4.0, 4, 85.0
+    )
+    rev_mgr.submit_review(review)
+
+    with pytest.raises(ValueError, match="Invalid employee status 'On Leave'"):
+        emp_mgr.update_employee_with_scd2(
+            employee_id="EMP-000080",
+            status="On Leave",
+            effective_date=date(2026, 7, 1),
+        )
+
+    emp_mgr.update_employee_with_scd2(
+        employee_id="EMP-000080",
+        status="Terminated",
+        effective_date=date(2026, 7, 1),
+    )
+    assignment_row = seeded_db.execute_query(
+        "SELECT is_active, end_date FROM EmployeeAssignments WHERE employee_id = %s",
+        ("EMP-000080",),
+    )[0]
+    assert int(assignment_row["is_active"]) == 0
+    assert str(assignment_row["end_date"])[:10] == "2026-07-01"
+    project_row = {p["project_id"]: p for p in proj_mgr.list_projects()}[project_id]
+    assert int(project_row["active_members"]) == 0
+    bandwidth = proj_mgr.get_employee_bandwidth(
+        "EMP-000080", window_start=date(2026, 7, 2)
+    )
+    assert bandwidth is not None
+    assert float(bandwidth["allocated_pct"]) == 0.0
+
+    with pytest.raises(ValueError, match="status 'Active'"):
+        proj_mgr.assign_employee(
+            ProjectAssignment("EMP-000080", project_id, 25.0, date(2026, 8, 1))
+        )
+    with pytest.raises(ValueError, match="status 'Active'"):
+        rev_mgr.submit_review(
+            PerformanceReview("EMP-000080", project_id, date(2026, 8, 1), "2026-H2", 4.2, 4, 88.0)
+        )
+
+    review.performance_score = 4.5
+    with pytest.raises(ValueError, match="status 'Active'"):
+        rev_mgr.update_review(review)
+
+    emp_mgr.update_employee_with_scd2(
+        employee_id="EMP-000080",
+        status="Active",
+        effective_date=date(2026, 8, 1),
+    )
+    assignment_row = seeded_db.execute_query(
+        "SELECT is_active FROM EmployeeAssignments WHERE employee_id = %s",
+        ("EMP-000080",),
+    )[0]
+    assert int(assignment_row["is_active"]) == 0
+
+
+def test_etl_maps_legacy_on_leave_status_to_active(seeded_db: DatabaseConnection) -> None:
+    dept_df = pd.DataFrame(
+        [
+            {
+                "department_id": 1,
+                "department_code": "RND",
+                "department_name": "Research & Development",
+                "cost_center": "CC-100",
+                "location": "Bengaluru",
+            }
+        ]
+    )
+    proj_df = pd.DataFrame(
+        columns=[
+            "project_id", "project_code", "project_name", "department_name",
+            "project_category", "status", "start_date", "end_date", "budget",
+        ]
+    )
+    emp_df = pd.DataFrame(
+        [
+            {
+                "employee_id": "EMP-000081",
+                "first_name": "Dev",
+                "last_name": "Shah",
+                "employee_name": "Dev Shah",
+                "email": "dev.shah@enterprise-hr.com",
+                "gender": "Male",
+                "age": 32,
+                "department": "Research & Development",
+                "job_role": "Research Scientist",
+                "job_level": 2,
+                "salary": 90000.0,
+                "hire_date": "2023-01-01",
+                "status": "On Leave",
+                "attrition": "No",
+            }
+        ]
+    )
+
+    inserted = ETLPipeline(seeded_db).load_oltp_from_dataframes(dept_df, proj_df, emp_df)
+
+    assert inserted == 1
+    assert EmployeeManager(seeded_db).get_employee("EMP-000081")["status"] == "Active"
+
+
+def test_assignment_start_must_be_after_employee_hire_date(seeded_db: DatabaseConnection) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    emp_mgr.create_employee(
+        Employee(
+            employee_id="EMP-000082",
+            first_name="Mira",
+            last_name="Patel",
+            email="mira.patel@enterprise-hr.com",
+            gender="Female",
+            age=29,
+            department="Research & Development",
+            job_role="Research Scientist",
+            job_level=2,
+            salary=90000.0,
+            hire_date=date(2026, 6, 15),
+        )
+    )
+    project_id = proj_mgr.create_project(
+        Project(
+            "PRJ-082",
+            "Hire Date Guard Test",
+            "Research & Development",
+            "Data",
+            date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+        )
+    )
+
+    for invalid_start in (date(2026, 6, 14), date(2026, 6, 15)):
+        with pytest.raises(ValueError, match="must be after Employee Hire Date"):
+            proj_mgr.assign_employee(
+                ProjectAssignment("EMP-000082", project_id, 50.0, invalid_start)
+            )
+
+    assignment_id = proj_mgr.assign_employee(
+        ProjectAssignment("EMP-000082", project_id, 50.0, date(2026, 6, 16))
+    )
+    assert assignment_id > 0
+
+
 def test_review_edit_updates_warehouse_and_department_rank(seeded_db: DatabaseConnection) -> None:
     emp_mgr = EmployeeManager(seeded_db)
     proj_mgr = ProjectManager(seeded_db)
@@ -155,6 +394,195 @@ def test_review_edit_updates_warehouse_and_department_rank(seeded_db: DatabaseCo
     score_by_employee = {row["employee_id"]: float(row["avg_score"]) for row in ranked}
     assert rank_by_employee == {"EMP-000052": 1, "EMP-000051": 2}
     assert score_by_employee["EMP-000051"] == 3.2
+
+
+def test_scd2_employee_update_keeps_historical_reviews_in_top_performers(
+    seeded_db: DatabaseConnection,
+) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    rev_mgr = ReviewManager(seeded_db)
+    today = date.today()
+    review_date = today - timedelta(days=10)
+
+    emp_mgr.create_employee(
+        Employee(
+            employee_id="EMP-000090",
+            first_name="Sana",
+            last_name="Rao",
+            email="sana.rao@enterprise-hr.com",
+            gender="Female",
+            age=30,
+            department="Research & Development",
+            job_role="Research Scientist",
+            job_level=2,
+            salary=90000.0,
+            hire_date=today - timedelta(days=400),
+        )
+    )
+    project_id = proj_mgr.create_project(
+        Project(
+            "PRJ-090",
+            "SCD Analytics Check",
+            "Research & Development",
+            "Data",
+            today - timedelta(days=100),
+        )
+    )
+    proj_mgr.assign_employee(
+        ProjectAssignment("EMP-000090", project_id, 50.0, today - timedelta(days=90))
+    )
+    rev_mgr.submit_review(
+        PerformanceReview(
+            "EMP-000090",
+            project_id,
+            review_date,
+            f"{review_date.year}-H2",
+            4.7,
+            5,
+            92.0,
+        )
+    )
+
+    emp_mgr.update_employee_with_scd2(
+        employee_id="EMP-000090",
+        salary=95000.0,
+        effective_date=review_date - timedelta(days=5),
+    )
+
+    ranked = AnalyticsManager(seeded_db).get_top_performers_by_department(top_n=5)
+    assert any(row["employee_id"] == "EMP-000090" for row in ranked)
+
+
+def test_dashboard_kpis_count_open_projects_and_current_allocations(
+    seeded_db: DatabaseConnection,
+) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    today = date.today()
+    for employee_id, first_name in [
+        ("EMP-000091", "Arun"),
+        ("EMP-000092", "Rita"),
+        ("EMP-000093", "Maya"),
+    ]:
+        emp_mgr.create_employee(
+            Employee(
+                employee_id=employee_id,
+                first_name=first_name,
+                last_name="Shah",
+                email=f"{employee_id.lower()}@enterprise-hr.com",
+                gender="Female",
+                age=30,
+                department="Research & Development",
+                job_role="Research Scientist",
+                job_level=2,
+                salary=90000.0,
+                hire_date=today - timedelta(days=400),
+            )
+        )
+
+    projects = [
+        Project("PRJ-091", "Active", "Research & Development", "Data", today - timedelta(days=30)),
+        Project(
+            "PRJ-092",
+            "Planned",
+            "Research & Development",
+            "Data",
+            today + timedelta(days=10),
+            status="Planned",
+            end_date=today + timedelta(days=40),
+        ),
+        Project(
+            "PRJ-093",
+            "Completed",
+            "Research & Development",
+            "Data",
+            today - timedelta(days=30),
+            status="Completed",
+            end_date=today - timedelta(days=1),
+        ),
+        Project(
+            "PRJ-094",
+            "On Hold",
+            "Research & Development",
+            "Data",
+            today - timedelta(days=30),
+            status="On Hold",
+        ),
+        Project(
+            "PRJ-095",
+            "Cancelled",
+            "Research & Development",
+            "Data",
+            today - timedelta(days=30),
+            status="Cancelled",
+        ),
+    ]
+    project_ids = [proj_mgr.create_project(project) for project in projects]
+    proj_mgr.assign_employee(
+        ProjectAssignment("EMP-000091", project_ids[0], 50.0, today - timedelta(days=10), today + timedelta(days=10))
+    )
+    proj_mgr.assign_employee(
+        ProjectAssignment("EMP-000092", project_ids[1], 100.0, today + timedelta(days=10), today + timedelta(days=40))
+    )
+    proj_mgr.assign_employee(
+        ProjectAssignment(
+            "EMP-000093",
+            project_ids[0],
+            100.0,
+            today - timedelta(days=30),
+            today - timedelta(days=1),
+        )
+    )
+
+    kpis = AnalyticsManager(seeded_db).get_executive_kpis()
+    assert kpis["num_projects"] == 2
+    assert kpis["avg_allocation_pct"] == 50.0
+
+
+def test_removing_project_assignment_frees_employee_allocation(
+    seeded_db: DatabaseConnection,
+) -> None:
+    emp_mgr = EmployeeManager(seeded_db)
+    proj_mgr = ProjectManager(seeded_db)
+    today = date.today()
+    emp_mgr.create_employee(
+        Employee(
+            employee_id="EMP-000096",
+            first_name="Asha",
+            last_name="Rao",
+            email="asha.rao@enterprise-hr.com",
+            gender="Female",
+            age=30,
+            department="Research & Development",
+            job_role="Research Scientist",
+            job_level=2,
+            salary=90000.0,
+            hire_date=today - timedelta(days=30),
+        )
+    )
+    first_project_id = proj_mgr.create_project(
+        Project("PRJ-096", "First Project", "Research & Development", "Data", today)
+    )
+    second_project_id = proj_mgr.create_project(
+        Project("PRJ-097", "Second Project", "Research & Development", "Data", today)
+    )
+    assignment_id = proj_mgr.assign_employee(
+        ProjectAssignment("EMP-000096", first_project_id, 100.0, today)
+    )
+
+    proj_mgr.deactivate_assignment(assignment_id)
+
+    removed_assignment = next(
+        row for row in proj_mgr.get_project_team(first_project_id) if row["assignment_id"] == assignment_id
+    )
+    assert int(removed_assignment["is_active"]) == 0
+    assert removed_assignment["end_date"] == today.isoformat()
+
+    replacement_assignment_id = proj_mgr.assign_employee(
+        ProjectAssignment("EMP-000096", second_project_id, 100.0, today)
+    )
+    assert replacement_assignment_id > 0
 
 
 def test_project_edit_date_validation_and_employee_project_filtering(seeded_db: DatabaseConnection) -> None:
@@ -239,6 +667,56 @@ def test_project_edit_date_validation_and_employee_project_filtering(seeded_db: 
     assert rid > 0
 
 
+def test_future_project_start_requires_planned_or_on_hold(seeded_db: DatabaseConnection) -> None:
+    proj_mgr = ProjectManager(seeded_db)
+    future_start = date.today() + timedelta(days=1)
+    future_end = future_start + timedelta(days=30)
+
+    with pytest.raises(ValueError, match="future start date"):
+        proj_mgr.create_project(
+            Project(
+                "PRJ-FUTURE-ACTIVE",
+                "Future Active Project",
+                "Research & Development",
+                "Data",
+                future_start,
+                status="Active",
+                end_date=future_end,
+            )
+        )
+
+    project_id = proj_mgr.create_project(
+        Project(
+            "PRJ-FUTURE-PLANNED",
+            "Future Planned Project",
+            "Research & Development",
+            "Data",
+            future_start,
+            status="Planned",
+            end_date=future_end,
+        )
+    )
+    with pytest.raises(ValueError, match="future start date"):
+        proj_mgr.update_project(
+            Project(
+                project_id=project_id,
+                project_code="PRJ-FUTURE-PLANNED",
+                project_name="Future Planned Project",
+                department="Research & Development",
+                project_category="Data",
+                start_date=future_start,
+                status="Completed",
+                end_date=future_end,
+            )
+        )
+    with pytest.raises(ValueError, match="future start date"):
+        proj_mgr.update_project_status(project_id, "Completed")
+
+    proj_mgr.update_project_status(project_id, "On Hold")
+    updated = {p["project_id"]: p for p in proj_mgr.list_projects()}
+    assert updated[project_id]["status"] == "On Hold"
+
+
 def test_assignment_and_review_project_date_bounds(seeded_db: DatabaseConnection) -> None:
     emp_mgr = EmployeeManager(seeded_db)
     proj_mgr = ProjectManager(seeded_db)
@@ -289,24 +767,18 @@ def test_assignment_and_review_project_date_bounds(seeded_db: DatabaseConnection
             PerformanceReview("EMP-000070", pid, date(2025, 12, 31), "2026-H1", 4.0, 4, 85.0)
         )
 
-    # Review after project end_date -> rejected
-    with pytest.raises(ValueError, match="cannot be later than Project End Date"):
-        rev_mgr.submit_review(
-            PerformanceReview("EMP-000070", pid, date(2027, 1, 1), "2026-H2", 4.0, 4, 85.0)
-        )
-
-    # Review on exact boundary end_date -> accepted
-    rev = PerformanceReview("EMP-000070", pid, date(2026, 12, 31), "2026-H2", 4.3, 4, 88.0)
+    # Reviews after project end_date are allowed.
+    rev = PerformanceReview("EMP-000070", pid, date(2027, 1, 1), "2026-H2", 4.3, 4, 88.0)
     rid = rev_mgr.submit_review(rev)
     assert rid > 0
 
-    # Edit review to invalid date -> rejected
-    rev.review_date = date(2027, 1, 5)
-    with pytest.raises(ValueError, match="cannot be later than Project End Date"):
+    # Review edits still reject dates before the project starts.
+    rev.review_date = date(2025, 12, 31)
+    with pytest.raises(ValueError, match="cannot be earlier than Project Start Date"):
         rev_mgr.update_review(rev)
 
-    # Edit review to valid date within bounds -> accepted
-    rev.review_date = date(2026, 6, 15)
+    # Review edits also allow dates after the project ends.
+    rev.review_date = date(2027, 1, 5)
     assert rev_mgr.update_review(rev) == rid
 
 

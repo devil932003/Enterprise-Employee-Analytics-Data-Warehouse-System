@@ -23,7 +23,7 @@ WITH emp_avg_perf AS (
     JOIN Dim_Employee e ON f.employee_key = e.employee_key
     JOIN Dim_Department d ON f.department_key = d.department_key
     WHERE e.is_current = TRUE
-      AND e.status IN ('Active', 'On Leave')
+      AND e.status = 'Active'
     GROUP BY e.employee_id, e.employee_name, d.department_name, e.job_role
 ),
 ranked_employees AS (
@@ -98,7 +98,7 @@ WITH dept_salary_stats AS (
         ROUND(SUM(salary), 2) AS total_payroll
     FROM Dim_Employee
     WHERE is_current = TRUE
-      AND status IN ('Active', 'On Leave')
+      AND status = 'Active'
     GROUP BY department, job_role
 )
 SELECT

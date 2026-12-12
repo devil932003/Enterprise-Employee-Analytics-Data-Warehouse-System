@@ -40,7 +40,7 @@ class AnalyticsManager(BaseManager):
         emp_sql = f"""
             SELECT
                 COUNT(*) AS total_employees,
-                SUM(CASE WHEN status IN ('Active', 'On Leave') THEN 1 ELSE 0 END) AS active_employees,
+                SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END) AS active_employees,
                 SUM(CASE WHEN attrition = 'Yes' THEN 1 ELSE 0 END) AS exited_employees,
                 ROUND(AVG(salary), 2) AS avg_salary
             FROM {self.dw('Dim_Employee')}
@@ -58,7 +58,11 @@ class AnalyticsManager(BaseManager):
         """
         perf_row = self.db.execute_query(perf_sql, emp_params)[0]
 
-        proj_sql = f"SELECT COUNT(*) AS num_projects FROM {self.dw('Dim_Project')}"
+        proj_sql = f"""
+            SELECT COUNT(*) AS num_projects
+            FROM {self.dw('Dim_Project')}
+            WHERE status IN ('Active', 'Planned')
+        """
         proj_row = self.db.execute_query(proj_sql)[0]
 
         alloc_sql = f"""
@@ -67,6 +71,8 @@ class AnalyticsManager(BaseManager):
                 SELECT employee_id, SUM(allocation_pct) AS emp_alloc
                 FROM {self.oltp('EmployeeAssignments')}
                 WHERE is_active = 1
+                  AND start_date <= CURRENT_DATE
+                  AND (end_date IS NULL OR end_date >= CURRENT_DATE)
                 GROUP BY employee_id
             ) t
         """
@@ -145,9 +151,11 @@ class AnalyticsManager(BaseManager):
                        ROUND(AVG(f.productivity_index), 2) AS avg_productivity,
                        COUNT(*) AS review_count
                 FROM {self.dw('Fact_PerformanceReviews')} f
-                JOIN {self.dw('Dim_Employee')} e ON f.employee_key = e.employee_key
+                JOIN {self.dw('Dim_Employee')} fact_e ON f.employee_key = fact_e.employee_key
+                JOIN {self.dw('Dim_Employee')} e
+                  ON fact_e.employee_id = e.employee_id AND e.is_current = 1
                 JOIN {self.dw('Dim_Department')} d ON f.department_key = d.department_key
-                WHERE e.is_current = 1 {dept_filter}
+                WHERE 1=1 {dept_filter}
                 GROUP BY e.employee_id, e.employee_name, d.department_name, e.job_role
             ),
             ranked AS (

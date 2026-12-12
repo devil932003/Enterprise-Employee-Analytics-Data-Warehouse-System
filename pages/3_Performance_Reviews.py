@@ -14,8 +14,10 @@ from src.managers.employee_manager import EmployeeManager
 from src.managers.project_manager import ProjectManager
 from src.managers.review_manager import ReviewManager
 from src.utils.validators import validate_employee_id
+from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(page_title="Performance Reviews", page_icon="⭐", layout="wide")
+render_navbar()
 st.title("Performance Review Management")
 
 db = DatabaseConnection()
@@ -87,6 +89,17 @@ with tab_sub:
                     key="submit_review_project_disabled_missing",
                 )
                 st.error(f"Employee '{validated_emp_id}' does not exist.")
+            elif employee_record["status"] != "Active":
+                sel_col2.selectbox(
+                    "Project*",
+                    [f"Employee status: {employee_record['status']}"],
+                    disabled=True,
+                    key="submit_review_project_disabled_inactive",
+                )
+                st.error(
+                    f"Only employees with status 'Active' can be reviewed. "
+                    f"This employee has status '{employee_record['status']}'."
+                )
             else:
                 assigned_projects = proj_mgr.get_employee_assigned_projects(validated_emp_id)
                 if not assigned_projects:
@@ -119,11 +132,10 @@ with tab_sub:
 
     sel_proj_info = proj_map.get(selected_proj_label) if selected_proj_label else None
     sub_proj_start = _parse_date(sel_proj_info.get("start_date")) if sel_proj_info else None
-    sub_proj_end = _parse_date(sel_proj_info.get("end_date")) if sel_proj_info else None
     if sel_proj_info and sub_proj_start is not None:
         st.caption(
-            f"Valid Review Date Window: **{sub_proj_start.isoformat()}** to "
-            f"**{sub_proj_end.isoformat() if sub_proj_end else 'Ongoing'}**"
+            f"Earliest Review Date: **{sub_proj_start.isoformat()}**. "
+            "Reviews may be entered after project completion."
         )
 
     with st.form("submit_review_form"):
@@ -135,12 +147,11 @@ with tab_sub:
 
         if sel_proj_info and sub_proj_start is not None:
             sel_pid = int(sel_proj_info["project_id"])
-            default_sub_date = _clamp_date(date.today(), sub_proj_start, sub_proj_end)
+            default_sub_date = _clamp_date(date.today(), sub_proj_start, None)
             rev_date = c2.date_input(
                 "Review Date",
                 value=default_sub_date,
                 min_value=sub_proj_start,
-                max_value=sub_proj_end,
                 key=f"submit_review_date_{sel_pid}",
             )
         else:
@@ -156,12 +167,10 @@ with tab_sub:
         if st.form_submit_button("Submit Review", type="primary", disabled=not can_submit):
             if not can_submit or selected_proj_label not in proj_map or sel_proj_info is None:
                 st.error("Please select a valid Employee ID with an assigned project before submitting.")
-            elif sub_proj_start is not None and (
-                rev_date < sub_proj_start or (sub_proj_end is not None and rev_date > sub_proj_end)
-            ):
+            elif sub_proj_start is not None and rev_date < sub_proj_start:
                 st.error(
-                    f"Review Date ({rev_date}) must be within the project duration "
-                    f"({sub_proj_start} to {sub_proj_end or 'Ongoing'})."
+                    f"Review Date ({rev_date}) cannot be earlier than "
+                    f"Project Start Date ({sub_proj_start})."
                 )
             else:
                 try:
@@ -211,14 +220,13 @@ with tab_edit:
         selected_review = reviews_by_id[selected_review_id]
         orig_rev_date = _parse_date(selected_review.get("review_date")) or date.today()
         edit_proj_start = _parse_date(selected_review.get("project_start_date"))
-        edit_proj_end = _parse_date(selected_review.get("project_end_date"))
 
         if edit_proj_start is not None:
             st.caption(
-                f"Project Duration: **{edit_proj_start.isoformat()}** to "
-                f"**{edit_proj_end.isoformat() if edit_proj_end else 'Ongoing'}**"
+                f"Earliest Review Date: **{edit_proj_start.isoformat()}**. "
+                "Reviews may be entered after project completion."
             )
-            default_edit_date = _clamp_date(orig_rev_date, edit_proj_start, edit_proj_end)
+            default_edit_date = _clamp_date(orig_rev_date, edit_proj_start, None)
         else:
             default_edit_date = orig_rev_date
 
@@ -248,7 +256,6 @@ with tab_edit:
                     "Review Date",
                     value=default_edit_date,
                     min_value=edit_proj_start,
-                    max_value=edit_proj_end,
                     key=f"edit_review_date_{selected_review_id}",
                 )
             else:
@@ -263,12 +270,10 @@ with tab_edit:
             )
 
             if st.form_submit_button("Save Changes", type="primary"):
-                if edit_proj_start is not None and (
-                    review_date < edit_proj_start or (edit_proj_end is not None and review_date > edit_proj_end)
-                ):
+                if edit_proj_start is not None and review_date < edit_proj_start:
                     st.error(
-                        f"Review Date ({review_date}) must be within the project duration "
-                        f"({edit_proj_start} to {edit_proj_end or 'Ongoing'})."
+                        f"Review Date ({review_date}) cannot be earlier than "
+                        f"Project Start Date ({edit_proj_start})."
                     )
                 else:
                     try:
@@ -298,3 +303,4 @@ with tab_recent:
         st.dataframe(pd.DataFrame(recent), use_container_width=True, hide_index=True)
     else:
         st.info("No reviews available.")
+render_footer()

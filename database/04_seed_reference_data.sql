@@ -18,7 +18,6 @@ ON DUPLICATE KEY UPDATE
 INSERT INTO EmployeeStatus (status_id, status_name, is_active_flag)
 VALUES
     (1, 'Active', TRUE),
-    (2, 'On Leave', TRUE),
     (3, 'Resigned', FALSE),
     (4, 'Terminated', FALSE)
 ON DUPLICATE KEY UPDATE

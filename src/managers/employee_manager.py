@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from src.entities.employee import Employee
 from src.managers.base_manager import BaseManager
-from src.utils.validators import validate_employee_id
+from src.utils.validators import VALID_STATUSES, validate_employee_id
 
 OPEN_ENDED_DATE = "9999-12-31"
 
@@ -286,6 +286,8 @@ class EmployeeManager(BaseManager):
         new_level = int(job_level if job_level is not None else current["job_level"])
         new_salary = round(float(salary if salary is not None else current["salary"]), 2)
         new_status = status or current["status"]
+        if new_status not in VALID_STATUSES:
+            raise ValueError(f"Invalid employee status '{new_status}'. Must be one of {sorted(VALID_STATUSES)}.")
         new_attrition = "Yes" if new_status in ("Resigned", "Terminated") else "No"
 
         if new_salary <= 0:
@@ -325,6 +327,24 @@ class EmployeeManager(BaseManager):
                 upd_oltp,
                 (dept_id, role_id, new_level, new_salary, status_id, new_attrition, term_dt, eid),
             )
+
+            if new_status in ("Resigned", "Terminated"):
+                deactivate_assignments_sql = self.db._adapt_sql(
+                    f"""
+                    UPDATE {self.oltp('EmployeeAssignments')}
+                       SET is_active = 0,
+                           end_date = CASE
+                               WHEN start_date <= %s AND (end_date IS NULL OR end_date > %s) THEN %s
+                               ELSE end_date
+                           END
+                     WHERE employee_id = %s AND is_active = 1
+                    """
+                )
+                effective_status_date = eff_dt.isoformat()
+                cursor.execute(
+                    deactivate_assignments_sql,
+                    (effective_status_date, effective_status_date, effective_status_date, eid),
+                )
 
             # 2. Expire current SCD Type 2 version in Dim_Employee (non-overlapping)
             curr_dw_sql = self.db._adapt_sql(

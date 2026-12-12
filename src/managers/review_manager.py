@@ -17,9 +17,9 @@ class ReviewManager(BaseManager):
     def _validate_review_date_against_project(
         self, cursor: Any, project_id: int, review_date: date
     ) -> None:
-        """Ensure review_date falls within the selected project's [start_date, end_date] duration."""
+        """Ensure review_date is on or after the selected project's start date."""
         proj_sql = self.db._adapt_sql(
-            f"SELECT start_date, end_date FROM {self.oltp('Projects')} WHERE project_id = %s"
+            f"SELECT start_date FROM {self.oltp('Projects')} WHERE project_id = %s"
         )
         cursor.execute(proj_sql, (project_id,))
         proj_row = cursor.fetchone()
@@ -27,28 +27,20 @@ class ReviewManager(BaseManager):
             raise ValueError(f"Project #{project_id} does not exist.")
 
         raw_start = proj_row["start_date"] if isinstance(proj_row, dict) else proj_row[0]
-        raw_end = proj_row["end_date"] if isinstance(proj_row, dict) else proj_row[1]
         if not raw_start:
             raise ValueError(f"Project #{project_id} has no valid start date.")
 
         proj_start = raw_start if isinstance(raw_start, date) else date.fromisoformat(str(raw_start)[:10])
-        proj_end = (
-            (raw_end if isinstance(raw_end, date) else date.fromisoformat(str(raw_end)[:10]))
-            if raw_end
-            else None
-        )
 
         if review_date < proj_start:
             raise ValueError(
                 f"Review Date ({review_date}) cannot be earlier than Project Start Date ({proj_start})."
             )
-        if proj_end is not None and review_date > proj_end:
-            raise ValueError(
-                f"Review Date ({review_date}) cannot be later than Project End Date ({proj_end})."
-            )
 
     def submit_review(self, review: PerformanceReview) -> int:
         with self.tx.atomic() as (_, cursor):
+            self._require_active_employee(cursor, review.employee_id)
+
             # Verify that the employee is actually assigned to the selected project
             assign_sql = self.db._adapt_sql(
                 f"""
@@ -133,6 +125,7 @@ class ReviewManager(BaseManager):
             ):
                 raise ValueError("Employee, project, and review period cannot be changed when editing.")
 
+            self._require_active_employee(cursor, review.employee_id)
             self._validate_review_date_against_project(cursor, review.project_id, review.review_date)
 
             cursor.execute(

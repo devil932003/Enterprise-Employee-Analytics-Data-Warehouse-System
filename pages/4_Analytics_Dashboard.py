@@ -8,8 +8,10 @@ import streamlit as st
 
 from src.database.db_manager import DatabaseConnection
 from src.managers.analytics_manager import AnalyticsManager
+from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(page_title="Analytics Dashboard", page_icon="📊", layout="wide")
+render_navbar()
 st.title("Executive HR & Performance Analytics Dashboard")
 st.caption("Powered by Star Schema SQL Aggregations (`Fact_PerformanceReviews` + SCD Type 2 `Dim_Employee`)")
 
@@ -99,3 +101,4 @@ with r2c2:
             labels={"job_level": "Job Level", "attrition_rate_pct": "Attrition Rate (%)"},
         )
         st.plotly_chart(fig_att, use_container_width=True)
+render_footer()
