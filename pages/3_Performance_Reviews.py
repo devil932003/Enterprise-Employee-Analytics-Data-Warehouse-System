@@ -14,8 +14,10 @@ from src.managers.employee_manager import EmployeeManager
 from src.managers.project_manager import ProjectManager
 from src.managers.review_manager import ReviewManager
 from src.utils.validators import validate_employee_id
+from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(page_title="Performance Reviews", page_icon="⭐", layout="wide")
+render_navbar()
 st.title("Performance Review Management")
 
 db = DatabaseConnection()
@@ -301,3 +303,4 @@ with tab_recent:
         st.dataframe(pd.DataFrame(recent), use_container_width=True, hide_index=True)
     else:
         st.info("No reviews available.")
+render_footer()

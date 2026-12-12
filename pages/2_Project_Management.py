@@ -13,8 +13,10 @@ from src.entities.project import Project, ProjectAssignment
 from src.managers.employee_manager import EmployeeManager
 from src.managers.project_manager import ProjectManager
 from src.utils.validators import validate_employee_id, validate_project_status_for_start_date
+from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(page_title="Project Management", page_icon="📁", layout="wide")
+render_navbar()
 st.title("Project Management & Resource Allocation")
 
 mgr = ProjectManager(DatabaseConnection())
@@ -537,3 +539,4 @@ with tab_bottle:
             st.dataframe(pd.DataFrame(under), use_container_width=True, hide_index=True)
         else:
             st.success("All active projects meet minimum staffing levels.")
+render_footer()

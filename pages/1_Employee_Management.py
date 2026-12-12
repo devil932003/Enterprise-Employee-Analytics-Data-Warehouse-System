@@ -10,8 +10,10 @@ import streamlit as st
 from src.database.db_manager import DatabaseConnection
 from src.entities.employee import Employee
 from src.managers.employee_manager import EmployeeManager
+from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(page_title="Employee Management", page_icon="👥", layout="wide")
+render_navbar()
 st.title("Employee Management & SCD Type 2 History")
 
 
@@ -149,3 +151,4 @@ with tab_hist:
                 st.info("No warehouse history found for this Employee ID.")
         except Exception as exc:
             st.error(str(exc))
+render_footer()
