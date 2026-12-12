@@ -44,5 +44,5 @@ def test_synthesizer_reproducibility_and_scd2_integrity(tmp_path: Path) -> None:
         # Active current employees must end at 9999-12-31
         last_row = grp_sorted.iloc[-1]
         assert bool(last_row["is_current"]) is True
-        if last_row["status"] in ("Active", "On Leave"):
+        if last_row["status"] == "Active":
             assert last_row["effective_end_date"] == OPEN_ENDED_DATE

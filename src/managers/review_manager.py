@@ -39,6 +39,8 @@ class ReviewManager(BaseManager):
 
     def submit_review(self, review: PerformanceReview) -> int:
         with self.tx.atomic() as (_, cursor):
+            self._require_active_employee(cursor, review.employee_id)
+
             # Verify that the employee is actually assigned to the selected project
             assign_sql = self.db._adapt_sql(
                 f"""
@@ -123,6 +125,7 @@ class ReviewManager(BaseManager):
             ):
                 raise ValueError("Employee, project, and review period cannot be changed when editing.")
 
+            self._require_active_employee(cursor, review.employee_id)
             self._validate_review_date_against_project(cursor, review.project_id, review.review_date)
 
             cursor.execute(

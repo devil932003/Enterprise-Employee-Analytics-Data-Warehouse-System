@@ -10,13 +10,15 @@ import streamlit as st
 
 from src.database.db_manager import DatabaseConnection
 from src.entities.project import Project, ProjectAssignment
+from src.managers.employee_manager import EmployeeManager
 from src.managers.project_manager import ProjectManager
-from src.utils.validators import validate_employee_id
+from src.utils.validators import validate_employee_id, validate_project_status_for_start_date
 
 st.set_page_config(page_title="Project Management", page_icon="📁", layout="wide")
 st.title("Project Management & Resource Allocation")
 
 mgr = ProjectManager(DatabaseConnection())
+emp_mgr = EmployeeManager(DatabaseConnection())
 
 
 def _parse_date(val: Any) -> Optional[date]:
@@ -38,8 +40,8 @@ def _clamp_date(target: date, start_dt: date, end_dt: Optional[date]) -> date:
     return target
 
 
-tab_port, tab_assign, tab_team, tab_bottle = st.tabs(
-    ["Project Portfolio", "Assign Employee", "Project Teams", "Allocation Bottlenecks"]
+tab_port, tab_assign, tab_remove, tab_team, tab_bottle = st.tabs(
+    ["Project Portfolio", "Assign Employee", "Remove Employee", "Project Teams", "Allocation Bottlenecks"]
 )
 
 with tab_port:
@@ -66,9 +68,19 @@ with tab_port:
             p_dept = c3.selectbox("Department", ["Research & Development", "Sales", "Human Resources"])
             p_cat = c1.text_input("Category", value="Data Engineering")
             p_status = c2.selectbox("Status", ["Planned", "Active", "On Hold", "Completed"])
-            p_budget = c3.number_input("Budget ($)", min_value=0.0, value=250000.0, step=10000.0)
 
-            if st.form_submit_button("Create Project", type="primary", disabled=not create_dates_valid):
+            create_status_error = None
+            try:
+                validate_project_status_for_start_date(p_start, p_status)
+            except ValueError as exc:
+                create_status_error = str(exc)
+                st.error(create_status_error)
+
+            p_budget = c3.number_input("Budget ($)", min_value=0.0, value=250000.0, step=10000.0)
+            create_submitted = st.form_submit_button(
+                "Create Project", type="primary", disabled=not create_dates_valid
+            )
+            if create_submitted and not create_status_error:
                 try:
                     proj = Project(
                         project_code=p_code,
@@ -85,6 +97,9 @@ with tab_port:
                     st.success(f"Created Project #{pid} ({proj.project_code}) in OLTP and Dim_Project.")
                 except Exception as exc:
                     st.error(f"Error creating project: {exc}")
+
+        # Form widgets submit their values together, so the status error appears
+        # after submission without disabling otherwise valid status choices.
 
     if projects:
         with st.expander("Edit Existing Project"):
@@ -123,11 +138,21 @@ with tab_port:
                 edit_dept = ec2.selectbox("Department", depts, index=dept_idx)
                 edit_cat = ec3.text_input("Category", value=sel_proj["project_category"])
                 edit_status = ec1.selectbox("Status", statuses, index=st_idx)
+
+                edit_status_error = None
+                try:
+                    validate_project_status_for_start_date(edit_start, edit_status)
+                except ValueError as exc:
+                    edit_status_error = str(exc)
+                    st.error(edit_status_error)
+
                 edit_budget = ec2.number_input(
                     "Budget ($)", min_value=0.0, value=float(sel_proj["budget"]), step=10000.0
                 )
-
-                if st.form_submit_button("Save Project Changes", type="primary", disabled=not edit_dates_valid):
+                edit_submitted = st.form_submit_button(
+                    "Save Project Changes", type="primary", disabled=not edit_dates_valid
+                )
+                if edit_submitted and not edit_status_error:
                     try:
                         edited_proj = Project(
                             project_id=edit_pid,
@@ -174,6 +199,15 @@ with tab_assign:
         sel_pid = int(sel_proj["project_id"])
         proj_start = _parse_date(sel_proj.get("start_date"))
         proj_end = _parse_date(sel_proj.get("end_date"))
+        employee_hire_date: Optional[date] = None
+        employee_lookup_error: Optional[str] = None
+        if normalized_emp_id:
+            try:
+                employee_record = emp_mgr.get_employee(normalized_emp_id)
+                if employee_record:
+                    employee_hire_date = _parse_date(employee_record.get("hire_date"))
+            except ValueError as exc:
+                employee_lookup_error = str(exc)
 
         if proj_start is None:
             st.error("Selected project does not have a valid Start Date. Please update the project first.")
@@ -183,15 +217,28 @@ with tab_assign:
                 f"**{proj_end.isoformat() if proj_end else 'Ongoing'}** | Status: **{sel_proj['status']}**"
             )
 
-            default_start_dt = _clamp_date(date.today(), proj_start, proj_end)
+            picker_min_start = max(
+                proj_start,
+                employee_hire_date + timedelta(days=1) if employee_hire_date else proj_start,
+            )
+            assignment_date_range_valid = proj_end is None or picker_min_start <= proj_end
+            if not assignment_date_range_valid:
+                st.error(
+                    f"No valid assignment dates: the employee's first eligible date "
+                    f"({picker_min_start}) is after the project end date ({proj_end})."
+                )
+
+            effective_min_start = picker_min_start if assignment_date_range_valid else proj_start
+            default_start_dt = _clamp_date(date.today(), effective_min_start, proj_end)
             default_end_dt = proj_end if proj_end is not None else (default_start_dt + timedelta(days=30))
 
             d_c1, d_c2, d_c3 = st.columns([1, 1, 1])
             assign_start_dt = d_c1.date_input(
                 "Assignment Start Date*",
                 value=default_start_dt,
-                min_value=proj_start,
+                min_value=effective_min_start,
                 max_value=proj_end,
+                disabled=not assignment_date_range_valid,
                 key=f"assign_win_start_{sel_pid}",
             )
             has_end_date = d_c3.checkbox(
@@ -210,12 +257,18 @@ with tab_assign:
             else:
                 assign_end_dt = None
 
-            window_dates_valid = True
+            window_dates_valid = assignment_date_range_valid
             if assign_start_dt < proj_start or (proj_end is not None and assign_start_dt > proj_end):
                 window_dates_valid = False
                 st.error(
                     f"Assignment Start Date ({assign_start_dt}) must be between "
                     f"{proj_start} and {proj_end or 'Ongoing'}."
+                )
+            if employee_hire_date is not None and assign_start_dt <= employee_hire_date:
+                window_dates_valid = False
+                st.error(
+                    f"Assignment Start Date ({assign_start_dt}) must be after "
+                    f"Employee Hire Date ({employee_hire_date})."
                 )
             if assign_end_dt is not None:
                 if assign_end_dt < assign_start_dt:
@@ -231,6 +284,8 @@ with tab_assign:
 
             if not normalized_emp_id:
                 st.info("Enter an Employee ID above (and press Enter) to check bandwidth for the selected dates.")
+            elif employee_lookup_error:
+                st.error(employee_lookup_error)
             elif window_dates_valid:
                 try:
                     validated_emp_id = validate_employee_id(normalized_emp_id)
@@ -242,10 +297,15 @@ with tab_assign:
                     if bandwidth_info is None:
                         st.error(f"Employee '{validated_emp_id}' does not exist.")
                     else:
-                        emp_valid_for_submit = True
                         peak_pct = float(bandwidth_info["allocated_pct"])
                         available_pct = float(bandwidth_info["available_pct"])
                         emp_status = str(bandwidth_info["status"])
+                        emp_hire_date = _parse_date(bandwidth_info.get("hire_date"))
+                        emp_valid_for_submit = (
+                            emp_status == "Active"
+                            and emp_hire_date is not None
+                            and assign_start_dt > emp_hire_date
+                        )
                         win_label = (
                             f"{assign_start_dt.isoformat()} to {assign_end_dt.isoformat()}"
                             if assign_end_dt is not None
@@ -273,10 +333,19 @@ with tab_assign:
                                 f"Peak concurrent load of **{peak_pct:.1f}%** occurs on **{bandwidth_info['peak_date']}**."
                             )
 
-                        if emp_status not in ("Active", "On Leave"):
-                            st.warning(
-                                f"Note: {bandwidth_info['employee_name']} currently has status '{emp_status}'."
-                            )
+                        if not emp_valid_for_submit:
+                            if emp_status != "Active":
+                                st.error(
+                                    f"Only employees with status 'Active' can be assigned to projects. "
+                                    f"This employee has status '{emp_status}'."
+                                )
+                            elif emp_hire_date is None:
+                                st.error("This employee does not have a valid hire date.")
+                            else:
+                                st.error(
+                                    f"Assignment Start Date ({assign_start_dt}) must be after "
+                                    f"Employee Hire Date ({emp_hire_date})."
+                                )
 
                         clashing_list = bandwidth_info["clashing_projects"]
                         if clashing_list:
@@ -377,6 +446,7 @@ with tab_assign:
                             f"Assignment #{aid} saved successfully for {normalized_emp_id} "
                             f"({alloc_pct}% on {sel_proj['project_code']} from {assign_start_dt} to {assign_end_dt or 'Ongoing'})."
                         )
+                        st.cache_data.clear()
                         st.rerun()
                     except Exception as exc:
                         st.error(f"Assignment rejected: {exc}")
@@ -395,6 +465,59 @@ with tab_team:
             st.dataframe(pd.DataFrame(team), use_container_width=True, hide_index=True)
         else:
             st.info("No team members assigned to this project yet.")
+
+with tab_remove:
+    st.subheader("Remove Employee from Project")
+    projects = mgr.list_projects()
+    if projects:
+        project_labels = {
+            f"{project['project_code']} — {project['project_name']}": project
+            for project in projects
+        }
+        selected_project_label = st.selectbox(
+            "Select Project",
+            list(project_labels),
+            key="remove_employee_project",
+        )
+        selected_project = project_labels[selected_project_label]
+        selected_project_id = int(selected_project["project_id"])
+        team = mgr.get_project_team(selected_project_id, limit=100)
+        active_assignments = [row for row in team if bool(row["is_active"])]
+
+        if active_assignments:
+            assignments_by_id = {
+                int(row["assignment_id"]): row for row in active_assignments
+            }
+            remove_assignment_id = st.selectbox(
+                "Select an employee to remove",
+                list(assignments_by_id),
+                format_func=lambda aid: (
+                    f"{assignments_by_id[aid]['employee_name']} "
+                    f"({assignments_by_id[aid]['employee_id']}) — "
+                    f"{float(assignments_by_id[aid]['allocation_pct']):.1f}%"
+                ),
+                key=f"remove_assignment_select_{selected_project_id}",
+            )
+            if st.button(
+                "Remove Employee from Project",
+                key=f"remove_assignment_button_{selected_project_id}",
+            ):
+                try:
+                    mgr.deactivate_assignment(remove_assignment_id)
+                    st.cache_data.clear()
+                    st.session_state["remove_assignment_flash_success"] = (
+                        f"{assignments_by_id[remove_assignment_id]['employee_name']} "
+                        f"was removed from {selected_project_label}."
+                    )
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not remove employee from project: {exc}")
+        else:
+            st.info("This project has no active employee assignments to remove.")
+        if "remove_assignment_flash_success" in st.session_state:
+            st.success(st.session_state.pop("remove_assignment_flash_success"))
+    else:
+        st.info("Create a project first before removing an employee assignment.")
 
 with tab_bottle:
     st.subheader("Resource Bottlenecks & Staffing Health")

@@ -60,7 +60,7 @@ class Employee:
 
     @property
     def is_active(self) -> bool:
-        return self.status in {"Active", "On Leave"}
+        return self.status == "Active"
 
     def give_raise(self, pct_increase: float) -> float:
         """Apply a percentage salary increase and return the new salary."""

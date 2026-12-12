@@ -7,7 +7,11 @@ from typing import Any, Dict, List, Optional
 
 from src.entities.project import Project, ProjectAssignment
 from src.managers.base_manager import BaseManager
-from src.utils.validators import validate_employee_id, validate_project_dates
+from src.utils.validators import (
+    validate_employee_id,
+    validate_project_dates,
+    validate_project_status_for_start_date,
+)
 
 CLOSED_PROJECT_STATUSES = {"Completed", "Cancelled"}
 
@@ -52,6 +56,10 @@ class ProjectManager(BaseManager):
             if a_start is None:
                 a_start = ProjectManager._parse_optional_date(row.get("project_start_date"))
             if a_start is None:
+                continue
+            if not bool(row.get("is_active", True)) and (
+                window_start >= date.today() or a_start > date.today()
+            ):
                 continue
 
             a_end = ProjectManager._parse_optional_date(row.get("end_date"))
@@ -241,6 +249,7 @@ class ProjectManager(BaseManager):
 
     def create_project(self, project: Project) -> int:
         validate_project_dates(project.start_date, project.end_date)
+        validate_project_status_for_start_date(project.start_date, project.status)
         with self.tx.atomic() as (_, cursor):
             dept_sql = self.db._adapt_sql(
                 f"SELECT department_id FROM {self.oltp('Departments')} WHERE department_name = %s"
@@ -319,6 +328,7 @@ class ProjectManager(BaseManager):
         if project.project_id is None or int(project.project_id) <= 0:
             raise ValueError("A valid project_id is required to update a project.")
         validate_project_dates(project.start_date, project.end_date)
+        validate_project_status_for_start_date(project.start_date, project.status)
 
         with self.tx.atomic() as (_, cursor):
             dept_sql = self.db._adapt_sql(
@@ -406,6 +416,7 @@ class ProjectManager(BaseManager):
         emp_sql = f"""
             SELECT e.employee_id,
                    e.employee_name,
+                   e.hire_date,
                    d.department_name AS department,
                    jr.role_name AS job_role,
                    es.status_name AS status
@@ -436,6 +447,7 @@ class ProjectManager(BaseManager):
         return {
             "employee_id": emp["employee_id"],
             "employee_name": emp["employee_name"],
+            "hire_date": emp["hire_date"],
             "department": emp["department"],
             "job_role": emp["job_role"],
             "status": emp["status"],
@@ -473,6 +485,20 @@ class ProjectManager(BaseManager):
     def update_project_status(self, project_id: int, status: str) -> None:
         with self.tx.atomic() as (_, cursor):
             cursor.execute(
+                self.db._adapt_sql(
+                    f"SELECT start_date FROM {self.oltp('Projects')} WHERE project_id = %s"
+                ),
+                (project_id,),
+            )
+            project_row = cursor.fetchone()
+            if project_row:
+                raw_start = project_row["start_date"] if isinstance(project_row, dict) else project_row[0]
+                project_start = (
+                    raw_start if isinstance(raw_start, date) else date.fromisoformat(str(raw_start)[:10])
+                )
+                validate_project_status_for_start_date(project_start, status)
+
+            cursor.execute(
                 self.db._adapt_sql(f"UPDATE {self.oltp('Projects')} SET status = %s WHERE project_id = %s"),
                 (status, project_id),
             )
@@ -491,6 +517,8 @@ class ProjectManager(BaseManager):
     def assign_employee(self, assignment: ProjectAssignment) -> int:
         """Assign an employee to a project while enforcing project date bounds and date-window peak <= 100%."""
         with self.tx.atomic() as (_, cursor):
+            employee_hire_date = self._require_active_employee(cursor, assignment.employee_id)
+
             proj_sql = self.db._adapt_sql(
                 f"SELECT start_date, end_date, status FROM {self.oltp('Projects')} WHERE project_id = %s"
             )
@@ -521,6 +549,11 @@ class ProjectManager(BaseManager):
                 raise ValueError(
                     f"Assignment date ({assignment.start_date}) cannot be earlier than "
                     f"Project Start Date ({proj_start})."
+                )
+            if assignment.start_date <= employee_hire_date:
+                raise ValueError(
+                    f"Assignment Start Date ({assignment.start_date}) must be after "
+                    f"Employee Hire Date ({employee_hire_date})."
                 )
             if proj_end is not None and assignment.start_date > proj_end:
                 raise ValueError(
@@ -600,6 +633,53 @@ class ProjectManager(BaseManager):
             LIMIT %s
         """
         return self.db.execute_query(sql, (project_id, limit))
+
+    def deactivate_assignment(self, assignment_id: int) -> None:
+        """Deactivate one assignment while preserving its historical record."""
+        aid = int(assignment_id)
+        if aid <= 0:
+            raise ValueError("A valid assignment_id is required.")
+
+        with self.tx.atomic() as (_, cursor):
+            cursor.execute(
+                self.db._adapt_sql(
+                    f"""
+                    SELECT start_date, end_date, is_active
+                    FROM {self.oltp('EmployeeAssignments')}
+                    WHERE assignment_id = %s
+                    """
+                ),
+                (aid,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                raise ValueError(f"Assignment #{aid} was not found.")
+
+            raw_start = row["start_date"] if isinstance(row, dict) else row[0]
+            raw_end = row["end_date"] if isinstance(row, dict) else row[1]
+            is_active = row["is_active"] if isinstance(row, dict) else row[2]
+            if not bool(is_active):
+                raise ValueError(f"Assignment #{aid} is already inactive.")
+
+            start_date = self._parse_optional_date(raw_start)
+            if start_date is None:
+                raise ValueError(f"Assignment #{aid} has no valid start date.")
+            end_date = self._parse_optional_date(raw_end)
+            if start_date <= date.today() and (end_date is None or end_date > date.today()):
+                end_date = date.today()
+
+            cursor.execute(
+                self.db._adapt_sql(
+                    f"""
+                    UPDATE {self.oltp('EmployeeAssignments')}
+                    SET is_active = 0, end_date = %s
+                    WHERE assignment_id = %s AND is_active = 1
+                    """
+                ),
+                (end_date.isoformat() if end_date else None, aid),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError(f"Assignment #{aid} is no longer active.")
 
     def detect_over_allocated_employees(self) -> List[Dict[str, Any]]:
         sql = f"""

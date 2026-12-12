@@ -9,7 +9,7 @@ from typing import Optional
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 EMP_ID_REGEX = re.compile(r"^EMP-\d{4,10}$")
 
-VALID_STATUSES = {"Active", "On Leave", "Resigned", "Terminated"}
+VALID_STATUSES = {"Active", "Resigned", "Terminated"}
 VALID_PROJECT_STATUSES = {"Planned", "Active", "On Hold", "Completed", "Cancelled"}
 VALID_DEPARTMENTS = {
     "Research & Development",
@@ -83,3 +83,10 @@ def validate_project_dates(start_date: date, end_date: Optional[date]) -> None:
             raise ValueError(
                 f"Project End Date ({end_date}) must be later than Start Date ({start_date})."
             )
+
+
+def validate_project_status_for_start_date(start_date: date, status: str) -> None:
+    if start_date > date.today() and status not in {"Planned", "On Hold"}:
+        raise ValueError(
+            "Projects with a future start date must have status 'Planned' or 'On Hold'."
+        )

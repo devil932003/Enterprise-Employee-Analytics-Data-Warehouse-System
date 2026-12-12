@@ -87,6 +87,17 @@ with tab_sub:
                     key="submit_review_project_disabled_missing",
                 )
                 st.error(f"Employee '{validated_emp_id}' does not exist.")
+            elif employee_record["status"] != "Active":
+                sel_col2.selectbox(
+                    "Project*",
+                    [f"Employee status: {employee_record['status']}"],
+                    disabled=True,
+                    key="submit_review_project_disabled_inactive",
+                )
+                st.error(
+                    f"Only employees with status 'Active' can be reviewed. "
+                    f"This employee has status '{employee_record['status']}'."
+                )
             else:
                 assigned_projects = proj_mgr.get_employee_assigned_projects(validated_emp_id)
                 if not assigned_projects:

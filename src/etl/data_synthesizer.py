@@ -182,7 +182,7 @@ class HRDataSynthesizer:
         status_choices = np.where(
             attrition == "Yes",
             self.rng.choice(["Resigned", "Terminated"], size=count, p=[0.82, 0.18]),
-            self.rng.choice(["Active", "On Leave"], size=count, p=[0.96, 0.04]),
+            np.full(count, "Active"),
         )
 
         # Termination dates only for exited employees, strictly >= hire_date + 30 days
@@ -429,7 +429,7 @@ class HRDataSynthesizer:
                 a_start = max(h_date, date(2023, 1, 1))
                 if a_start > self.reference_date:
                     a_start = self.reference_date - timedelta(days=30)
-                a_end = None if statuses[i] in ("Active", "On Leave") else self.reference_date.isoformat()
+                a_end = None if statuses[i] == "Active" else self.reference_date.isoformat()
                 assign_rows.append(
                     {
                         "employee_id": eid,
@@ -438,7 +438,7 @@ class HRDataSynthesizer:
                         "start_date": a_start.isoformat(),
                         "end_date": a_end,
                         "role_on_project": "Contributor" if alloc <= 50 else "Lead Engineer",
-                        "is_active": statuses[i] in ("Active", "On Leave"),
+                        "is_active": statuses[i] == "Active",
                     }
                 )
 
