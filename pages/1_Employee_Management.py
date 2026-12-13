@@ -146,7 +146,11 @@ with tab_hist:
         try:
             history = mgr.get_employee_history(hist_id)
             if history:
-                st.dataframe(pd.DataFrame(history), use_container_width=True, hide_index=True)
+                history_df = pd.DataFrame(history)
+                history_df["effective_end_date"] = history_df["effective_end_date"].map(
+                    lambda value: "Current" if str(value)[:10] == "9999-12-31" else value
+                )
+                st.dataframe(history_df, use_container_width=True, hide_index=True)
             else:
                 st.info("No warehouse history found for this Employee ID.")
         except Exception as exc:
