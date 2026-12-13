@@ -13,6 +13,7 @@ from src.entities.review import PerformanceReview
 from src.managers.employee_manager import EmployeeManager
 from src.managers.project_manager import ProjectManager
 from src.managers.review_manager import ReviewManager
+from src.utils.review_periods import format_review_period, review_period_for_date
 from src.utils.validators import validate_employee_id
 from src.utils.streamlit_layout import render_footer, render_navbar
 
@@ -140,7 +141,6 @@ with tab_sub:
 
     with st.form("submit_review_form"):
         c1, c2, c3 = st.columns(3)
-        period = c1.selectbox("Review Period*", ["2026-H2", "2026-H1", "2025-H2", "2025-H1"])
         score = c2.slider("Performance Score (1.00 - 5.00)", min_value=1.0, max_value=5.0, value=4.0, step=0.05)
         rating = c3.selectbox("Overall Rating (1-5)", [1, 2, 3, 4, 5], index=3)
         prod_idx = c1.slider("Productivity Index (0 - 100)", min_value=0.0, max_value=100.0, value=85.0, step=1.0)
@@ -161,6 +161,9 @@ with tab_sub:
                 disabled=not can_submit,
                 key="submit_review_date_default",
             )
+
+        period = review_period_for_date(rev_date)
+        c3.caption(f"Review Period: **{format_review_period(period)}**")
 
         comments = st.text_area("Reviewer Comments", placeholder="Key achievements and areas for growth...")
 
@@ -264,6 +267,8 @@ with tab_edit:
                     value=default_edit_date,
                     key=f"edit_review_date_{selected_review_id}",
                 )
+            review_period = review_period_for_date(review_date)
+            c2.caption(f"Review Period: **{format_review_period(review_period)}**")
             comments = st.text_area(
                 "Reviewer Comments",
                 value=selected_review["reviewer_comments"] or "",
@@ -281,7 +286,7 @@ with tab_edit:
                             employee_id=selected_review["employee_id"],
                             project_id=int(selected_review["project_id"]),
                             review_date=review_date,
-                            review_period=selected_review["review_period"],
+                            review_period=review_period,
                             performance_score=float(review_score),
                             rating=int(review_rating),
                             productivity_index=float(review_productivity),

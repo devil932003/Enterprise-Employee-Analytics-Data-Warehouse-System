@@ -90,7 +90,7 @@ with r2c1:
         st.dataframe(df_top, use_container_width=True, hide_index=True)
 
 with r2c2:
-    st.subheader("Attrition Rate by Department & Job Level")
+    st.subheader("4. Attrition Rate by Department & Job Level")
     if data["attrition"]:
         fig_att = px.bar(
             pd.DataFrame(data["attrition"]),

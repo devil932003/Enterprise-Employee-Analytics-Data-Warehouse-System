@@ -266,18 +266,41 @@ class FactLoader(BaseManager):
                 f"""
                 SELECT review_fact_key, business_review_key
                 FROM {self.dw('Fact_PerformanceReviews')}
-                WHERE business_review_key = %s OR source_review_id = %s
+                WHERE source_review_id = %s
                 LIMIT 1
                 """
             ),
-            (business_key, review.review_id),
+            (review.review_id,),
         )
         existing = cursor.fetchone()
         if existing and existing["business_review_key"] != business_key:
-            raise ValueError(
-                f"Warehouse review ID {review.review_id} conflicts with business key "
-                f"'{existing['business_review_key']}'."
+            cursor.execute(
+                self.db._adapt_sql(
+                    f"""
+                    SELECT review_fact_key FROM {self.dw('Fact_PerformanceReviews')}
+                    WHERE business_review_key = %s AND review_fact_key <> %s
+                    LIMIT 1
+                    """
+                ),
+                (business_key, existing["review_fact_key"]),
             )
+            if cursor.fetchone():
+                raise ValueError(
+                    f"Warehouse review business key '{business_key}' already exists."
+                )
+        elif not existing:
+            cursor.execute(
+                self.db._adapt_sql(
+                    f"""
+                    SELECT review_fact_key, business_review_key
+                    FROM {self.dw('Fact_PerformanceReviews')}
+                    WHERE business_review_key = %s
+                    LIMIT 1
+                    """
+                ),
+                (business_key,),
+            )
+            existing = cursor.fetchone()
 
         values = (
             int(employee_row["employee_key"]),
@@ -295,6 +318,7 @@ class FactLoader(BaseManager):
                     f"""
                     UPDATE {self.dw('Fact_PerformanceReviews')}
                     SET source_review_id = COALESCE(source_review_id, %s),
+                        business_review_key = %s,
                         employee_key = %s,
                         project_key = %s,
                         department_key = %s,
@@ -307,7 +331,7 @@ class FactLoader(BaseManager):
                     WHERE review_fact_key = %s
                     """
                 ),
-                (review.review_id, *values, existing["review_fact_key"]),
+                (review.review_id, business_key, *values, existing["review_fact_key"]),
             )
             return
 

@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 from src.entities.review import PerformanceReview
 from src.etl.fact_loader import FactLoader
 from src.managers.base_manager import BaseManager
+from src.utils.review_periods import review_period_bounds, review_period_for_date
 from src.utils.validators import validate_employee_id
 
 
@@ -36,6 +37,15 @@ class ReviewManager(BaseManager):
             raise ValueError(
                 f"Review Date ({review_date}) cannot be earlier than Project Start Date ({proj_start})."
             )
+    @staticmethod
+    def _validate_review_period(review_period: str, review_date: date) -> None:
+        period_start, period_end = review_period_bounds(review_period)
+        expected_period = review_period_for_date(review_date)
+        if review_period != expected_period:
+            raise ValueError(
+                f"Review Date ({review_date}) does not fall within Review Period "
+                f"'{review_period}' ({period_start} to {period_end})."
+            )
 
     def submit_review(self, review: PerformanceReview) -> int:
         with self.tx.atomic() as (_, cursor):
@@ -57,6 +67,7 @@ class ReviewManager(BaseManager):
                 )
 
             self._validate_review_date_against_project(cursor, review.project_id, review.review_date)
+            self._validate_review_period(review.review_period, review.review_date)
 
             # Prevent duplicate review for (employee_id, project_id, review_period)
             dup_sql = self.db._adapt_sql(
@@ -121,18 +132,35 @@ class ReviewManager(BaseManager):
             if (
                 existing["employee_id"] != review.employee_id
                 or int(existing["project_id"]) != int(review.project_id)
-                or existing["review_period"] != review.review_period
             ):
-                raise ValueError("Employee, project, and review period cannot be changed when editing.")
+                raise ValueError("Employee and project cannot be changed when editing.")
 
             self._require_active_employee(cursor, review.employee_id)
             self._validate_review_date_against_project(cursor, review.project_id, review.review_date)
+            self._validate_review_period(review.review_period, review.review_date)
+
+            cursor.execute(
+                self.db._adapt_sql(
+                    f"""
+                    SELECT review_id FROM {self.oltp('PerformanceReviews')}
+                    WHERE employee_id = %s AND project_id = %s AND review_period = %s
+                      AND review_id <> %s
+                    """
+                ),
+                (review.employee_id, review.project_id, review.review_period, review.review_id),
+            )
+            if cursor.fetchone():
+                raise ValueError(
+                    f"Duplicate review rejected: {review.employee_id} already has a review "
+                    f"for Project#{review.project_id} in period '{review.review_period}'."
+                )
 
             cursor.execute(
                 self.db._adapt_sql(
                     f"""
                     UPDATE {self.oltp('PerformanceReviews')}
                     SET review_date = %s,
+                        review_period = %s,
                         performance_score = %s,
                         rating = %s,
                         productivity_index = %s,
@@ -142,6 +170,7 @@ class ReviewManager(BaseManager):
                 ),
                 (
                     review.review_date.isoformat(),
+                    review.review_period,
                     review.performance_score,
                     review.rating,
                     review.productivity_index,

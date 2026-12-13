@@ -768,18 +768,30 @@ def test_assignment_and_review_project_date_bounds(seeded_db: DatabaseConnection
         )
 
     # Reviews after project end_date are allowed.
-    rev = PerformanceReview("EMP-000070", pid, date(2027, 1, 1), "2026-H2", 4.3, 4, 88.0)
+    rev = PerformanceReview("EMP-000070", pid, date(2027, 1, 1), "2027-H1", 4.3, 4, 88.0)
     rid = rev_mgr.submit_review(rev)
     assert rid > 0
+
+    # Review period must match the review date's half-year.
+    with pytest.raises(ValueError, match="does not fall within Review Period"):
+        rev_mgr.submit_review(
+            PerformanceReview("EMP-000070", pid, date(2026, 12, 13), "2025-H2", 4.0, 4, 85.0)
+        )
 
     # Review edits still reject dates before the project starts.
     rev.review_date = date(2025, 12, 31)
     with pytest.raises(ValueError, match="cannot be earlier than Project Start Date"):
         rev_mgr.update_review(rev)
 
-    # Review edits also allow dates after the project ends.
-    rev.review_date = date(2027, 1, 5)
+    # Review edits can move into another half-year and update the warehouse key.
+    rev.review_date = date(2027, 7, 5)
+    rev.review_period = "2027-H2"
     assert rev_mgr.update_review(rev) == rid
+    fact = seeded_db.execute_query(
+        "SELECT business_review_key FROM Fact_PerformanceReviews WHERE source_review_id = %s",
+        (rid,),
+    )
+    assert fact[0]["business_review_key"] == f"EMP-000070|{pid}|2027-H2"
 
 
 def test_auto_generated_employee_id_onboarding_and_compatibility(seeded_db: DatabaseConnection) -> None:
