@@ -302,7 +302,19 @@ class EmployeeManager(BaseManager):
         )
         if not changed:
             return False
+        raw_hire_date = current.get("hire_date")
+        hire_dt = (
+        raw_hire_date
+        if isinstance(raw_hire_date, date)
+        else date.fromisoformat(str(raw_hire_date)[:10])
+        if raw_hire_date
+        else None
+        )
 
+        if hire_dt is not None and eff_dt <= hire_dt:
+            raise ValueError(
+                f"Effective date ({eff_dt}) must be later than hire date ({hire_dt})."
+        )
         with self.tx.atomic() as (_, cursor):
             dept_id = self._resolve_department_id(cursor, new_dept)
             role_id = self._resolve_role_id(cursor, new_role, dept_id)
