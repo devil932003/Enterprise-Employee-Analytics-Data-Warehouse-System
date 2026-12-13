@@ -37,6 +37,34 @@ class ReviewManager(BaseManager):
             raise ValueError(
                 f"Review Date ({review_date}) cannot be earlier than Project Start Date ({proj_start})."
             )
+
+    def _validate_employee_assignment_on_review_date(
+        self,
+        cursor: Any,
+        employee_id: str,
+        project_id: int,
+        review_date: date,
+    ) -> None:
+        assign_sql = self.db._adapt_sql(
+            f"""
+            SELECT assignment_id FROM {self.oltp('EmployeeAssignments')}
+            WHERE employee_id = %s
+              AND project_id = %s
+              AND start_date <= %s
+              AND (end_date IS NULL OR end_date >= %s)
+            LIMIT 1
+            """
+        )
+        cursor.execute(
+            assign_sql,
+            (employee_id, project_id, review_date.isoformat(), review_date.isoformat()),
+        )
+        if not cursor.fetchone():
+            raise ValueError(
+                f"{employee_id} was not assigned to Project#{project_id} on {review_date}. "
+                "The review date must fall within an assignment's start and end dates."
+            )
+
     @staticmethod
     def _validate_review_period(review_period: str, review_date: date) -> None:
         period_start, period_end = review_period_bounds(review_period)
@@ -50,23 +78,10 @@ class ReviewManager(BaseManager):
     def submit_review(self, review: PerformanceReview) -> int:
         with self.tx.atomic() as (_, cursor):
             self._require_active_employee(cursor, review.employee_id)
-
-            # Verify that the employee is actually assigned to the selected project
-            assign_sql = self.db._adapt_sql(
-                f"""
-                SELECT assignment_id FROM {self.oltp('EmployeeAssignments')}
-                WHERE employee_id = %s AND project_id = %s
-                LIMIT 1
-                """
-            )
-            cursor.execute(assign_sql, (review.employee_id, review.project_id))
-            if not cursor.fetchone():
-                raise ValueError(
-                    f"Invalid project selection: {review.employee_id} is not assigned "
-                    f"to Project#{review.project_id}."
-                )
-
             self._validate_review_date_against_project(cursor, review.project_id, review.review_date)
+            self._validate_employee_assignment_on_review_date(
+                cursor, review.employee_id, review.project_id, review.review_date
+            )
             self._validate_review_period(review.review_period, review.review_date)
 
             # Prevent duplicate review for (employee_id, project_id, review_period)
@@ -137,6 +152,9 @@ class ReviewManager(BaseManager):
 
             self._require_active_employee(cursor, review.employee_id)
             self._validate_review_date_against_project(cursor, review.project_id, review.review_date)
+            self._validate_employee_assignment_on_review_date(
+                cursor, review.employee_id, review.project_id, review.review_date
+            )
             self._validate_review_period(review.review_period, review.review_date)
 
             cursor.execute(

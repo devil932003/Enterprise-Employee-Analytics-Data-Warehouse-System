@@ -135,8 +135,8 @@ with tab_sub:
     sub_proj_start = _parse_date(sel_proj_info.get("start_date")) if sel_proj_info else None
     if sel_proj_info and sub_proj_start is not None:
         st.caption(
-            f"Earliest Review Date: **{sub_proj_start.isoformat()}**. "
-            "Reviews may be entered after project completion."
+            f"Project Start Date: **{sub_proj_start.isoformat()}**. "
+            "The review date must also fall within the employee's assignment dates."
         )
 
     with st.form("submit_review_form"):
