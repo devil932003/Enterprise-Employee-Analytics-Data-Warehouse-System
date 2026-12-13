@@ -68,6 +68,8 @@ class HRDataSynthesizer:
         self.ibm_csv_path = Path(ibm_csv_path)
         self.output_dir = Path(output_dir)
         self.seed = seed
+        if chunk_size <= 0:
+            raise ValueError(f"chunk_size must be positive, got {chunk_size}.")
         self.chunk_size = chunk_size
         self.reference_date = reference_date
         self.rng = np.random.default_rng(seed)
@@ -470,6 +472,8 @@ class HRDataSynthesizer:
 
     def generate_all(self, num_employees: int = 100_000) -> SynthesisSummary:
         """Generate all staging CSVs in memory-bounded chunks."""
+        if num_employees <= 0:
+            raise ValueError(f"num_employees must be positive, got {num_employees}.")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         logger.info("Starting data synthesis for %d employees (seed=%d)...", num_employees, self.seed)
 

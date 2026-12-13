@@ -44,6 +44,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.employees <= 0:
+        parser.error("--employees must be a positive integer.")
+    if args.chunk_size <= 0:
+        parser.error("--chunk-size must be a positive integer.")
+
     synthesizer = HRDataSynthesizer(
         ibm_csv_path=args.input,
         output_dir=args.output_dir,
