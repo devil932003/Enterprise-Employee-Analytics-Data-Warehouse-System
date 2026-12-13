@@ -85,7 +85,7 @@ def main() -> None:
             **Analytical Layer (Star Schema DW)**
             - `Fact_PerformanceReviews` (Grain: 1 row per employee review per project & period)
             - `Dim_Employee` with full **SCD Type 2** (`effective_start_date`, `effective_end_date`, `is_current`)
-            - `Dim_Department`, `Dim_Project`, and `Dim_Date` with surrogate keys
+            - `Dim_Department`, `Dim_Project`, and `Dim_Employee` with surrogate keys
             """
         )
     render_footer()
