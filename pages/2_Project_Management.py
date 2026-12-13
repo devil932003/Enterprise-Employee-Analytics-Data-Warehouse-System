@@ -173,7 +173,13 @@ with tab_port:
                     except Exception as exc:
                         st.error(f"Error updating project: {exc}")
 
-    st.subheader("Enterprise Projects")
+    heading_col, refresh_col = st.columns([8, 1])
+    with heading_col:
+        st.subheader("Enterprise Projects")
+    with refresh_col:
+        if st.button("Refresh", key="refresh_projects"):
+            st.rerun()
+
     if projects:
         st.dataframe(pd.DataFrame(projects), use_container_width=True, hide_index=True)
 
