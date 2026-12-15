@@ -96,7 +96,7 @@ with tab_port:
                     )
                     pid = mgr.create_project(proj)
                     st.cache_data.clear()
-                    st.success(f"Created Project #{pid} ({proj.project_code}) in OLTP and Dim_Project.")
+                    st.success(f"Project {proj.project_code} (#{pid}) created successfully.")
                 except Exception as exc:
                     st.error(f"Error creating project: {exc}")
 
@@ -169,7 +169,7 @@ with tab_port:
                         )
                         mgr.update_project(edited_proj)
                         st.cache_data.clear()
-                        st.success(f"Updated Project #{edit_pid} ({edited_proj.project_code}) in OLTP and Dim_Project.")
+                        st.success(f"Project {edited_proj.project_code} updated successfully.")
                     except Exception as exc:
                         st.error(f"Error updating project: {exc}")
 
@@ -184,7 +184,6 @@ with tab_port:
         st.dataframe(pd.DataFrame(projects), use_container_width=True, hide_index=True)
 
 with tab_assign:
-    st.subheader("Assign Employee to Project (Date-Window Peak <= 100% Allocation)")
     projects = mgr.list_projects()
     if not projects:
         st.info("Create a project first before assigning employees.")
@@ -240,14 +239,21 @@ with tab_assign:
             default_start_dt = _clamp_date(date.today(), effective_min_start, proj_end)
             default_end_dt = proj_end if proj_end is not None else (default_start_dt + timedelta(days=30))
 
+            start_key = f"assign_win_start_{sel_pid}"
+            if start_key not in st.session_state or not isinstance(st.session_state[start_key], date):
+                st.session_state[start_key] = default_start_dt
+            else:
+                st.session_state[start_key] = _clamp_date(
+                    st.session_state[start_key], effective_min_start, proj_end
+                )
+
             d_c1, d_c2, d_c3 = st.columns([1, 1, 1])
             assign_start_dt = d_c1.date_input(
                 "Assignment Start Date*",
-                value=default_start_dt,
                 min_value=effective_min_start,
                 max_value=proj_end,
                 disabled=not assignment_date_range_valid,
-                key=f"assign_win_start_{sel_pid}",
+                key=start_key,
             )
             has_end_date = d_c3.checkbox(
                 "Specify Assignment End Date",
@@ -255,12 +261,18 @@ with tab_assign:
                 key=f"assign_has_end_{sel_pid}",
             )
             if has_end_date:
+                end_key = f"assign_win_end_{sel_pid}"
+                if end_key not in st.session_state or not isinstance(st.session_state[end_key], date):
+                    st.session_state[end_key] = _clamp_date(default_end_dt, assign_start_dt, proj_end)
+                else:
+                    st.session_state[end_key] = _clamp_date(
+                        st.session_state[end_key], assign_start_dt, proj_end
+                    )
                 assign_end_dt: Optional[date] = d_c2.date_input(
                     "Assignment End Date*",
-                    value=_clamp_date(default_end_dt, assign_start_dt, proj_end),
                     min_value=assign_start_dt,
                     max_value=proj_end,
-                    key=f"assign_win_end_{sel_pid}",
+                    key=end_key,
                 )
             else:
                 assign_end_dt = None
@@ -529,20 +541,38 @@ with tab_remove:
 
 with tab_bottle:
     st.subheader("Resource Bottlenecks & Staffing Health")
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown("**Over-Allocated Employees (>100% Active)**")
-        over = mgr.detect_over_allocated_employees()
-        if over:
-            st.dataframe(pd.DataFrame(over), use_container_width=True, hide_index=True)
-        else:
-            st.success("No over-allocated employees detected.")
 
-    with col2:
-        st.markdown("**Under-Staffed Active Projects (< 5 Active Members)**")
-        under = mgr.detect_understaffed_projects(min_members=5)
-        if under:
-            st.dataframe(pd.DataFrame(under), use_container_width=True, hide_index=True)
-        else:
-            st.success("All active projects meet minimum staffing levels.")
+    st.markdown("**Under-Staffed Active Projects (< 5 Active Members)**")
+    under = mgr.detect_understaffed_projects(min_members=5)
+    if under:
+        df_under = pd.DataFrame(under).rename(
+            columns={
+                "project_id": "Project ID",
+                "project_code": "Project Code",
+                "project_name": "Project Name",
+                "department": "Department",
+                "status": "Status",
+                "active_members": "Active Members",
+            }
+        )
+        st.dataframe(df_under, use_container_width=True, hide_index=True)
+    else:
+        st.success("All active projects meet minimum staffing levels.")
+
+    st.divider()
+
+    st.markdown("**Over-Allocated Employees (>100% Active)**")
+    over = mgr.detect_over_allocated_employees()
+    if over:
+        df_over = pd.DataFrame(over).rename(
+            columns={
+                "employee_id": "Employee ID",
+                "employee_name": "Employee Name",
+                "active_projects": "Active Projects",
+                "total_allocation_pct": "Total Allocation (%)",
+            }
+        )
+        st.dataframe(df_over, use_container_width=True, hide_index=True)
+    else:
+        st.success("No over-allocated employees detected.")
 render_footer()

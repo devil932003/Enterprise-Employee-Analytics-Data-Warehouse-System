@@ -14,7 +14,7 @@ from src.utils.streamlit_layout import render_footer, render_navbar
 
 st.set_page_config(page_title="Employee Management", page_icon="👥", layout="wide")
 render_navbar()
-st.title("Employee Management & SCD Type 2 History")
+st.title("Employee Management & Career History")
 
 
 def get_manager() -> EmployeeManager:
@@ -24,7 +24,7 @@ def get_manager() -> EmployeeManager:
 mgr = get_manager()
 
 tab_dir, tab_add, tab_upd, tab_hist = st.tabs(
-    ["Employee Directory", "Onboard Employee", "Update / Transfer / Salary (SCD2)", "SCD Type 2 History"]
+    ["Employee Directory", "Onboard Employee", "Update / Transfer / Salary", "Employment History"]
 )
 
 with tab_dir:
@@ -49,7 +49,7 @@ with tab_dir:
 
 with tab_add:
     st.subheader("Onboard New Employee")
-    st.caption("Employee ID is generated automatically by the database upon submission.")
+    st.caption("Employee ID is assigned automatically when you submit.")
     with st.form("onboard_employee_form"):
         col1, col2, col3 = st.columns(3)
         first_name = col1.text_input("First Name*")
@@ -83,12 +83,12 @@ with tab_add:
                 )
                 created_id = mgr.create_employee(emp)
                 st.cache_data.clear()
-                st.success(f"Employee {created_id} onboarded to OLTP and initial SCD Type 2 record created in Data Warehouse.")
+                st.success(f"Employee {created_id} onboarded successfully.")
             except Exception as exc:
                 st.error(f"Could not onboard employee: {exc}")
 
 with tab_upd:
-    st.subheader("Update Department, Designation, Salary, or Status (Creates SCD Type 2 Version)")
+    st.subheader("Update Department, Designation, Salary, or Status")
     lookup_id = st.text_input("Enter Employee ID to Update", value="EMP-000001", key="upd_emp_id")
     emp_data = None
     if lookup_id:
@@ -102,27 +102,95 @@ with tab_upd:
             f"**Current Snapshot:** {emp_data['employee_name']} | {emp_data['department']} | "
             f"{emp_data['job_role']} (L{emp_data['job_level']}) | ${float(emp_data['salary']):,.2f} | {emp_data['status']}"
         )
-        with st.form("scd2_update_form"):
-            c1, c2, c3 = st.columns(3)
-            depts = ["Research & Development", "Sales", "Human Resources"]
-            dept_idx = depts.index(emp_data["department"]) if emp_data["department"] in depts else 0
-            new_dept = c1.selectbox("New Department", depts, index=dept_idx)
-            new_role = c2.text_input("New Job Role", value=emp_data["job_role"])
-            new_level = c3.number_input("New Job Level", min_value=1, max_value=10, value=int(emp_data["job_level"]))
+    else:
+        st.warning("Enter a valid existing Employee ID (e.g. EMP-000001) to load and enable updates.")
 
-            new_salary = c1.number_input("New Annual Salary ($)", min_value=20000.0, value=float(emp_data["salary"]), step=1000.0)
-            statuses = ["Active", "Resigned", "Terminated"]
-            st_idx = statuses.index(emp_data["status"]) if emp_data["status"] in statuses else 0
-            new_status = c2.selectbox("New Status", statuses, index=st_idx)
-            eff_date = c3.date_input("Effective Date", value=date.today())
-            reason = st.text_input("Change Reason", value="Promotion / Compensation Revision")
+    depts = ["Research & Development", "Sales", "Human Resources"]
+    statuses = ["Active", "Resigned", "Terminated"]
+    form_disabled = emp_data is None
+    form_key_suffix = emp_data["employee_id"] if emp_data else "unavailable"
+    dept_idx = (
+        depts.index(emp_data["department"])
+        if emp_data and emp_data["department"] in depts
+        else 0
+    )
+    st_idx = (
+        statuses.index(emp_data["status"])
+        if emp_data and emp_data["status"] in statuses
+        else 0
+    )
+    default_role = emp_data["job_role"] if emp_data else ""
+    default_level = int(emp_data["job_level"]) if emp_data else 1
+    default_salary = float(emp_data["salary"]) if emp_data else 20000.0
+    min_salary_val = min(20000.0, default_salary) if default_salary > 0 else 1.0
 
-            if st.form_submit_button("Apply Update & Create SCD2 Version", type="primary"):
+    with st.form("scd2_update_form"):
+        c1, c2, c3 = st.columns(3)
+        new_dept = c1.selectbox(
+            "New Department",
+            depts,
+            index=dept_idx,
+            disabled=form_disabled,
+            key=f"scd2_dept_{form_key_suffix}",
+        )
+        new_role = c2.text_input(
+            "New Job Role",
+            value=default_role,
+            disabled=form_disabled,
+            key=f"scd2_role_{form_key_suffix}",
+        )
+        new_level = c3.number_input(
+            "New Job Level",
+            min_value=1,
+            max_value=10,
+            value=max(1, min(10, default_level)),
+            disabled=form_disabled,
+            key=f"scd2_level_{form_key_suffix}",
+        )
+
+        new_salary = c1.number_input(
+            "New Annual Salary ($)",
+            min_value=min_salary_val,
+            value=max(min_salary_val, default_salary),
+            step=1000.0,
+            disabled=form_disabled,
+            key=f"scd2_salary_{form_key_suffix}",
+        )
+        new_status = c2.selectbox(
+            "New Status",
+            statuses,
+            index=st_idx,
+            disabled=form_disabled,
+            key=f"scd2_status_{form_key_suffix}",
+        )
+        eff_date = c3.date_input(
+            "Effective Date",
+            value=date.today(),
+            disabled=form_disabled,
+            key=f"scd2_eff_date_{form_key_suffix}",
+        )
+        reason = st.text_input(
+            "Change Reason",
+            value="Promotion / Compensation Revision",
+            disabled=form_disabled,
+            key=f"scd2_reason_{form_key_suffix}",
+        )
+
+        if st.form_submit_button(
+            "Save Employee Update",
+            type="primary",
+            disabled=form_disabled,
+        ):
+            if emp_data is None:
+                st.error("Enter a valid existing Employee ID before submitting.")
+            elif not new_role.strip():
+                st.error("New Job Role cannot be empty.")
+            else:
                 try:
                     changed = mgr.update_employee_with_scd2(
                         employee_id=emp_data["employee_id"],
                         department=new_dept,
-                        job_role=new_role,
+                        job_role=new_role.strip(),
                         job_level=int(new_level),
                         salary=float(new_salary),
                         status=new_status,
@@ -131,16 +199,14 @@ with tab_upd:
                     )
                     if changed:
                         st.cache_data.clear()
-                        st.success("OLTP updated and new SCD Type 2 version created in Dim_Employee without overwriting history.")
+                        st.success("Employee details updated and career history recorded.")
                     else:
-                        st.info("No tracked attributes changed; no new SCD2 version created.")
+                        st.info("No changes detected in department, role, level, salary, or status.")
                 except Exception as exc:
                     st.error(f"Update failed: {exc}")
-    else:
-        st.warning("Enter a valid existing Employee ID (e.g. EMP-000001).")
 
 with tab_hist:
-    st.subheader("SCD Type 2 Historical Versions (Dim_Employee)")
+    st.subheader("Employee Career & Compensation History")
     hist_id = st.text_input("Employee ID", value="EMP-000001", key="hist_emp_id")
     if hist_id:
         try:
@@ -150,9 +216,40 @@ with tab_hist:
                 history_df["effective_end_date"] = history_df["effective_end_date"].map(
                     lambda value: "Current" if str(value)[:10] == "9999-12-31" else value
                 )
+                history_df = history_df[
+                    [
+                        "employee_key",
+                        "employee_id",
+                        "employee_name",
+                        "department",
+                        "job_role",
+                        "job_level",
+                        "salary",
+                        "status",
+                        "effective_start_date",
+                        "effective_end_date",
+                        "is_current",
+                        "change_reason",
+                    ]
+                ].rename(
+                    columns={
+                        "employee_key": "employee_key",
+                        "employee_id": "Employee ID",
+                        "employee_name": "Employee Name",
+                        "department": "Department",
+                        "job_role": "Job Role",
+                        "job_level": "Job Level",
+                        "salary": "Salary ($)",
+                        "status": "Status",
+                        "effective_start_date": "Effective From",
+                        "effective_end_date": "Effective To",
+                        "is_current": "is_current",
+                        "change_reason": "Change Reason",
+                    }
+                )
                 st.dataframe(history_df, use_container_width=True, hide_index=True)
             else:
-                st.info("No warehouse history found for this Employee ID.")
+                st.info("No employment history found for this Employee ID.")
         except Exception as exc:
             st.error(str(exc))
 render_footer()
